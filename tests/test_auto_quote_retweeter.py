@@ -644,7 +644,8 @@ class CommentCheckTests(TestCase):
     ) -> tuple[Dict[str, Any], mock.MagicMock, mock.MagicMock]:
         photo_checker = mock.MagicMock(spec=PhotoChecker)
         photo_checker.enabled = True
-        photo_checker.check.return_value = None
+        # 肉の話題でない投稿は料理の写真があるときだけ引用するので、写真は料理と判定させる
+        photo_checker.check.return_value = PhotoVerdict(is_food=True, shows_meat=False, dishes=[])
         photo_checker.comment_fits.side_effect = [
             None if fit is None else CommentVerdict(fits=fit, reason="test") for fit in fits
         ]
@@ -689,14 +690,14 @@ class CommentCheckTests(TestCase):
         self.assertEqual(results["skipped_comment_mismatch"], 1)
 
     def test_non_meat_tweet_is_skipped_without_trying_a_generic_comment(self) -> None:
-        results, post, _ = self._run([False], [_food_tweet("t1", "寿司ではなかった")])
+        results, post, _ = self._run([False], [_photo_tweet("t1", "寿司ではなかった")])
 
         post.assert_not_called()
         self.assertEqual(results["comment_checks"], 1)
         self.assertEqual(results["skipped_comment_mismatch"], 1)
 
     def test_next_candidate_is_tried_after_a_skip(self) -> None:
-        timeline = [_food_tweet("t1", "寿司ではなかった"), _food_tweet("t2", "寿司たべた")]
+        timeline = [_photo_tweet("t1", "寿司ではなかった"), _photo_tweet("t2", "寿司たべた")]
 
         results, post, _ = self._run([False, True], timeline)
 
@@ -704,7 +705,7 @@ class CommentCheckTests(TestCase):
         self.assertEqual(results["quote_posted"], 1)
 
     def test_nothing_is_quoted_when_the_check_is_unavailable(self) -> None:
-        timeline = [_food_tweet("t1", "焼き鳥たべた"), _food_tweet("t2", "寿司たべた")]
+        timeline = [_food_tweet("t1", "焼き鳥たべた"), _photo_tweet("t2", "寿司たべた")]
 
         results, post, photo_checker = self._run([None], timeline)
 
@@ -714,12 +715,25 @@ class CommentCheckTests(TestCase):
         self.assertEqual(photo_checker.comment_fits.call_count, 1)
 
     def test_run_stops_when_the_check_limit_is_reached(self) -> None:
-        timeline = [_food_tweet("t1", "寿司ではなかった"), _food_tweet("t2", "寿司たべた")]
+        timeline = [_photo_tweet("t1", "寿司ではなかった"), _photo_tweet("t2", "寿司たべた")]
 
         results, post, photo_checker = self._run([False], timeline, max_checks=1)
 
         post.assert_not_called()
         self.assertEqual(photo_checker.comment_fits.call_count, 1)
+
+    def test_non_meat_tweet_without_a_photo_is_not_quoted(self) -> None:
+        results, post, photo_checker = self._run([True], [_food_tweet("t1", "寿司たべにいく")])
+
+        post.assert_not_called()
+        photo_checker.comment_fits.assert_not_called()
+        self.assertEqual(results["skipped_non_meat_without_food_photo"], 1)
+
+    def test_meat_tweet_without_a_photo_is_still_quoted(self) -> None:
+        results, post, _ = self._run([True], [_food_tweet("t1", "焼き鳥たべた")])
+
+        self.assertEqual(results["quote_posted"], 1)
+        self.assertEqual(results["skipped_non_meat_without_food_photo"], 0)
 
     def test_no_check_is_made_without_a_key(self) -> None:
         retweeter = AutoQuoteRetweeter(db_manager=_make_db_mock(), dry_run=True)
@@ -773,15 +787,15 @@ class WrittenCommentTests(TestCase):
         return results, post, photo_checker
 
     def test_post_without_a_photo_gets_a_written_comment(self) -> None:
-        results, post, photo_checker = self._run([_food_tweet("t1", "寿司を食べに行く予定")])
+        results, post, photo_checker = self._run([_food_tweet("t1", "焼肉を食べに行く予定")])
 
-        self.assertEqual(post.call_args.args[2], f"🐻 {self.WRITTEN}")
+        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
         text, persona, examples, photo_urls = photo_checker.write_comment.call_args.args
-        self.assertEqual(text, "寿司を食べに行く予定")
+        self.assertEqual(text, "焼肉を食べに行く予定")
         self.assertEqual(persona, [{"content": "テスト用のペルソナ"}])
         self.assertIn(self.DEDICATED, examples)
         self.assertEqual(photo_urls, [])
-        self.assertEqual(photo_checker.comment_fits.call_args.args[0], f"🐻 {self.WRITTEN}")
+        self.assertTrue(photo_checker.comment_fits.call_args.args[0].startswith(f"🐻 {self.WRITTEN}"))
         self.assertEqual(results["written_comments"], 1)
 
     def test_meat_topic_gets_a_meat_emoji_on_the_written_comment(self) -> None:
@@ -801,15 +815,29 @@ class WrittenCommentTests(TestCase):
     def test_post_with_a_non_food_photo_gets_a_written_comment_with_the_photo(self) -> None:
         verdicts = {"gate": PhotoVerdict(is_food=False, shows_meat=False, dishes=[])}
 
-        _, post, photo_checker = self._run([_photo_tweet("gate", "今年最後の福岡。寿司3軒を訪問予定")], verdicts)
+        _, post, photo_checker = self._run([_photo_tweet("gate", "今年最後の福岡。焼肉3軒を訪問予定")], verdicts)
 
-        self.assertEqual(post.call_args.args[2], f"🐻 {self.WRITTEN}")
+        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
         self.assertEqual(photo_checker.write_comment.call_args.args[3], ["https://example.com/gate.jpg"])
 
-    def test_without_persona_the_template_is_used(self) -> None:
-        _, post, photo_checker = self._run([_food_tweet("t1", "寿司たべた")], has_persona=False)
+    def test_non_meat_post_without_a_food_photo_is_not_quoted(self) -> None:
+        verdicts = {"gate": PhotoVerdict(is_food=False, shows_meat=False, dishes=[])}
+        timeline = [
+            _food_tweet("t1", "寿司を食べに行く予定"),
+            _photo_tweet("gate", "今年最後の福岡。寿司3軒を訪問予定"),
+        ]
 
-        self.assertIn(self.DEDICATED, post.call_args.args[2])
+        results, post, photo_checker = self._run(timeline, verdicts)
+
+        post.assert_not_called()
+        photo_checker.write_comment.assert_not_called()
+        self.assertEqual(results["skipped_non_meat_without_food_photo"], 2)
+
+    def test_without_persona_the_template_is_used(self) -> None:
+        _, post, photo_checker = self._run([_food_tweet("t1", "焼肉たべた")], has_persona=False)
+
+        post.assert_called_once()
+        self.assertNotIn(self.WRITTEN, post.call_args.args[2])
         photo_checker.write_comment.assert_not_called()
 
     def test_persona_is_not_loaded_when_the_file_is_missing(self) -> None:
@@ -818,7 +846,7 @@ class WrittenCommentTests(TestCase):
         self.assertIsNone(retweeter.persona)
 
     def test_nothing_is_quoted_when_writing_is_unavailable(self) -> None:
-        timeline = [_food_tweet("t1", "寿司を食べに行く予定"), _food_tweet("t2", "寿司たべたい")]
+        timeline = [_food_tweet("t1", "焼肉を食べに行く予定"), _food_tweet("t2", "焼き鳥たべたい")]
 
         results, post, photo_checker = self._run(timeline, written=[None])
 
@@ -827,7 +855,7 @@ class WrittenCommentTests(TestCase):
         self.assertEqual(photo_checker.write_comment.call_count, 1)
 
     def test_unusable_written_comment_moves_on_to_the_next_candidate(self) -> None:
-        timeline = [_food_tweet("t1", "寿司を食べに行く予定"), _food_tweet("t2", "寿司たべたい")]
+        timeline = [_food_tweet("t1", "焼肉を食べに行く予定"), _food_tweet("t2", "焼き鳥たべたい")]
 
         results, post, _ = self._run(timeline, written=["絵文字入り🍣", self.WRITTEN])
 
@@ -835,7 +863,7 @@ class WrittenCommentTests(TestCase):
         self.assertEqual(results["written_comment_rejected"], 1)
 
     def test_written_comment_that_does_not_fit_is_not_posted(self) -> None:
-        results, post, _ = self._run([_food_tweet("t1", "寿司を食べに行く予定")], fits=False)
+        results, post, _ = self._run([_food_tweet("t1", "焼肉を食べに行く予定")], fits=False)
 
         post.assert_not_called()
         self.assertEqual(results["written_comment_rejected"], 1)
@@ -843,15 +871,15 @@ class WrittenCommentTests(TestCase):
     def test_written_comment_with_a_jev_warning_or_no_check_is_not_posted(self) -> None:
         for decision in ["warn", "unchecked"]:
             with self.subTest(decision=decision):
-                results, post, _ = self._run([_food_tweet("t1", "寿司を食べに行く予定")], safety=decision)
+                results, post, _ = self._run([_food_tweet("t1", "焼肉を食べに行く予定")], safety=decision)
 
                 post.assert_not_called()
                 self.assertEqual(results["written_comment_rejected"], 1)
 
     def test_written_comment_is_used_without_a_jev_key(self) -> None:
-        _, post, _ = self._run([_food_tweet("t1", "寿司を食べに行く予定")], safety="disabled")
+        _, post, _ = self._run([_food_tweet("t1", "焼肉を食べに行く予定")], safety="disabled")
 
-        self.assertEqual(post.call_args.args[2], f"🐻 {self.WRITTEN}")
+        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
 
 
 class _MeatFocusRunner:
@@ -939,7 +967,11 @@ class MeatFocusTests(_MeatFocusRunner, TestCase):
     def test_side_meat_post_gets_the_dish_comment_not_a_meat_one(self) -> None:
         dedicated = [("焼肉", ["焼肉のセリフ"]), ("ラーメン", ["ラーメンのセリフ"])]
 
-        _, post, _ = self._run({"t1": 0.1}, [_food_tweet("t1", "焼肉のタレで作ったラーメン")], dedicated=dedicated)
+        verdicts = {"t1": PhotoVerdict(is_food=True, shows_meat=False, dishes=[])}
+
+        _, post, _ = self._run(
+            {"t1": 0.1}, [_photo_tweet("t1", "焼肉のタレで作ったラーメン")], verdicts, dedicated=dedicated
+        )
 
         comment = post.call_args.args[2]
         self.assertIn("ラーメンのセリフ", comment)
@@ -989,10 +1021,11 @@ class SearchCandidateTests(_MeatFocusRunner, TestCase):
 
     def test_timeline_dedicated_comment_food_comes_before_search_meat(self) -> None:
         search = [self._search_tweet("search_meat", "唐揚げ定食")]
-        timeline = [_food_tweet("sushi", "寿司たべた")]
+        timeline = [_photo_tweet("sushi", "寿司たべた")]
+        verdicts = {"sushi": PhotoVerdict(is_food=True, shows_meat=False, dishes=[])}
 
         results, post, _ = self._run(
-            {"search_meat": 0.91}, timeline, dedicated=[("寿司", ["寿司のセリフ"])], search=search
+            {"search_meat": 0.91}, timeline, verdicts, dedicated=[("寿司", ["寿司のセリフ"])], search=search
         )
 
         self.assertEqual(post.call_args.args[0], "sushi")
