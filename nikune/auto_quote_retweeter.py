@@ -167,6 +167,7 @@ class AutoQuoteRetweeter:
                 "skipped_search_no_photo": 0,
                 "skipped_search_not_meat_main": 0,
                 "skipped_no_fitting_comment": 0,
+                "skipped_non_meat_without_food_photo": 0,
                 "skipped_comment_mismatch": 0,
                 "written_comments": 0,
                 "written_comment_rejected": 0,
@@ -333,6 +334,19 @@ class AutoQuoteRetweeter:
                             logger.info("⏭️ Skipping: not a meat topic and no dedicated comment for it")
                             continue
 
+                        # 肉の話題でない投稿は、料理の写真があるときだけ引用する。写真から何の料理か分かれば
+                        # 専用コメントで料理そのものを言い換えられるが、写真がないと相手が話していない肉を
+                        # 持ち込むか、肉と関係ない返事になる（2026-11-29、ワンコインラーメンへ散歩に行く投稿に
+                        # 「ラーメンの・・・肉・・・？」を付けた）。写真を判定しない環境では従来どおり
+                        if (
+                            self.photo_checker.enabled
+                            and not score_info["is_meat_topic"]
+                            and tweet.id not in food_photo_ids
+                        ):
+                            results["skipped_non_meat_without_food_photo"] += 1
+                            logger.info("⏭️ Skipping: not a meat topic and no food photo")
+                            continue
+
                         # 優先度フィルタリング
                         if score < self.min_priority_score:
                             logger.info(f"⏭️ Skipping low priority tweet (Score: {score} < {self.min_priority_score})")
@@ -463,6 +477,11 @@ class AutoQuoteRetweeter:
                 logger.info(
                     f"📊 Skipped {results['skipped_comment_mismatch']} food tweets "
                     "(every comment contradicted the post)"
+                )
+            if results["skipped_non_meat_without_food_photo"] > 0:
+                logger.info(
+                    f"📊 Skipped {results['skipped_non_meat_without_food_photo']} non-meat tweets "
+                    "without a food photo"
                 )
             if results["skipped_recent_author"] > 0:
                 logger.info(
@@ -648,7 +667,8 @@ class AutoQuoteRetweeter:
 
         料理の写真がある投稿（food_photo）はテンプレートから選ぶ。テンプレートのセリフは目の前の料理への
         反応として書いてあるためである。写真がない・写真が料理ではない・写真を見ていない投稿には、
-        投稿に合わせたセリフを書かせる（_written_comment）。本番ペルソナのファイルがない環境では書かせず、
+        投稿に合わせたセリフを書かせる（_written_comment。肉の話題の投稿だけで、それ以外は呼び出し側で
+        引用しない）。本番ペルソナのファイルがない環境では書かせず、
         テンプレートから選ぶ。
 
         テンプレートのセリフはキーワードの一致で選んでいて、文の意味は見ていない（「豚肉なのに『やきとり』と
