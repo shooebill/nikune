@@ -341,10 +341,13 @@ class QuoteTimePhraseMealAndLightTests(TestCase):
 
         self.assertEqual(comment, "🐻 汎用のセリフ！ 夜の一言")
 
-    def test_unknown_meal_and_light_fall_back_to_the_post_time(self) -> None:
-        comment = self.generator.generate_quote_comment("カレーたべた", self.evening)
+    def test_unknown_meal_and_light_get_no_time_phrase(self) -> None:
+        # 前の日の食事を振り返る朝の投稿に「朝から幸せね〜」を付けたための対応
+        for posted_at in (self.noon, self.evening, self.late_night):
+            with self.subTest(hour=posted_at.hour):
+                comment = self.generator.generate_quote_comment("カレーたべた", posted_at)
 
-        self.assertEqual(comment, "🐻 汎用のセリフ！ 夜の一言")
+                self.assertEqual(comment, "🐻 汎用のセリフ！")
 
     def test_detect_meal_from_text(self) -> None:
         self.assertEqual(self.generator.detect_meal("モーニングのトースト"), "morning")
@@ -369,33 +372,33 @@ class QuoteTimePhraseAttachmentTests(TestCase):
         self.noon = datetime(2026, 10, 12, 12, 0, tzinfo=timezone(timedelta(hours=9))).astimezone()
 
     def test_dedicated_comment_gets_no_time_phrase(self) -> None:
-        comment = self.generator.generate_quote_comment("寿司たべた", self.noon)
+        comment = self.generator.generate_quote_comment("寿司たべた", self.noon, meal="lunch")
 
         self.assertEqual(comment, "🐻 専用のセリフ！")
 
     def test_dedicated_comment_can_be_turned_off(self) -> None:
         self.generator._high_priority_comments = ["汎用のセリフ！"]
 
-        comment = self.generator.generate_quote_comment("寿司たべた", self.noon, use_dedicated=False)
+        comment = self.generator.generate_quote_comment("寿司たべた", self.noon, use_dedicated=False, meal="lunch")
 
         self.assertEqual(comment, "🐻 汎用のセリフ！ お昼の一言")
 
     def test_generic_comment_gets_the_time_phrase_from_the_file(self) -> None:
-        comment = self.generator.generate_quote_comment("カレーたべた", self.noon)
+        comment = self.generator.generate_quote_comment("カレーたべた", self.noon, meal="lunch")
 
         self.assertEqual(comment, "🐻 汎用のセリフ！ お昼の一言")
 
     def test_question_comment_gets_no_time_phrase(self) -> None:
         self.generator._medium_priority_comments = ["肉・・・？"]
 
-        comment = self.generator.generate_quote_comment("カレーたべた", self.noon)
+        comment = self.generator.generate_quote_comment("カレーたべた", self.noon, meal="lunch")
 
         self.assertEqual(comment, "🐻 肉・・・？")
 
     def test_time_phrase_falls_back_to_the_built_in_one_when_the_file_has_none(self) -> None:
         self.generator._time_phrases = {}
 
-        comment = self.generator.generate_quote_comment("カレーたべた", self.noon)
+        comment = self.generator.generate_quote_comment("カレーたべた", self.noon, meal="lunch")
 
         self.assertEqual(comment, "🐻 汎用のセリフ！ お昼にちょうどいいわね！")
 
