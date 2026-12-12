@@ -91,6 +91,7 @@ nikune/                        # メインパッケージ
   post_safety.py               # 自分の投稿の投稿直前チェック（警告のみ。止めるかどうかはshould_post()で切替）
   photo_checker.py             # 引用RT候補の写真をClaudeに見せて判定（失敗しても例外を投げない）
   meat_focus.py                # 引用RT候補で肉が主役かをJevに判定させる（写真付き。失敗しても例外を投げない）
+  photo_posts.py               # 写真付きの独り言の写真とセリフの組を選ぶ
   emoji_rules.py               # 通常投稿の絵文字ルール（許可リスト方式: 文頭🐻 1つ＋🥩/🍖合わせて1つまで）
   notifications.py             # Slack/LINE通知の共通部品（NotificationManager。全チャネル失敗時はマーカーファイル）
 config/
@@ -113,12 +114,14 @@ tests/
   test_main.py
   test_nikune_service_runner.py
   test_photo_checker.py
+  test_photo_posts.py
   test_post_safety.py
   test_scheduler.py
   test_twitter_client.py
 data/                          # DB・テンプレートファイル
   category.tsv / tone.tsv / sample_templates.tsv   # マスタデータ（コミット対象）
   tweet_templates.tsv / *.generated.tsv / quote_comments.tsv / persona.tsv / templates.db
+  photo_posts.tsv / photos/    # 写真付きの独り言（gitignore対象）
                                 # 実データ（gitignore対象）。tweet_templates.tsv/*.generated.tsv/templates.dbは
                                 # 非公開Google Sheet「tweet_template」由来（quote_comments.tsvは
                                 # quote_commentsタブ。詳細は下記参照）
@@ -141,7 +144,7 @@ check_code.sh                  # 品質チェック一括実行スクリプト
 - 基本機能（定期投稿、引用リツイート、DB、スケジューラー、ヘルスチェック）は実装済み
 - 引用リツイートの検出対象を「お肉」から**食・レストラン全般**（寿司・カレー・ラーメン等）に拡張済み
 - キャラクターペルソナv1を策定（口調・二人称・感情表現・絵文字ルール等）、コメント生成に反映済み
-- テスト: `tests/`に14ファイル（auto_quote_retweeter/check_logs/content_generator/database/health_check/jev_checker/logging_config/main/meat_focus/nikune_service_runner/photo_checker/post_safety/scheduler/twitter_client）＋`conftest.py`（テスト中は`TYPESAFE_API_KEY`を未設定扱いにして実APIを呼ばない）
+- テスト: `tests/`に15ファイル（auto_quote_retweeter/check_logs/content_generator/database/health_check/jev_checker/logging_config/main/meat_focus/nikune_service_runner/photo_checker/photo_posts/post_safety/scheduler/twitter_client）＋`conftest.py`（テスト中は`TYPESAFE_API_KEY`を未設定扱いにして実APIを呼ばない）
 - **本番デプロイ済み**: 2026年9月21〜22日に本番サーバー（wren）へデプロイ完了。`--schedule`常駐ではなくcronから`main.py --post-now`/`main.py --quote-check`を直接呼ぶ方式で、独り言ツイート・自動引用RTが稼働中
 - **本番の異常通知**: cron方式では見張り役（`nikune_service_runner.py`）を使わないため、見張り役の通知は本番で一度も送られていなかった。各回の数分後に`scripts/check_logs.py`をcronで起動し、その回のログに異常（成功の記録なし・失敗の記録・TypeSafeでチェックできなかった・キー未設定・Jevの警告・Claudeで写真やセリフを判定できなかった）があるときだけSlackへ通知する方式にした（通知部品は`nikune/notifications.py`に共通化）。LINEは`LINE_NOTIFY_ENABLED=false`のままオフ。2026-09-23にwrenへ反映し、各回の5分後（独り言は9:05/15:05/19:05、引用RTは8:35/12:35/18:35）にcronで稼働中（結果は`/mnt/data/nikune/logs/check.log`）。テスト用ログでのSlack実送信と、本番の回での通知（Jevの警告）を確認済み
 - **引用RTの時刻と回数**: 2026-09-27から、cronで朝・昼・晩（8:30/12:30/18:30）に`--quote-check --chance`を起動し、1日1回までの抽選で引用する（確率0.25/0.3333/0.5で、朝・昼・晩・引用なしが各25%）。引用した記録はSQLiteの`quote_history`に残し、同じツイートの再引用防止と実行をまたいだレート制限に使う（PR #36/#37。それまでは毎日12:30固定で、1回の実行で上限を超えて3件投稿したり、同じツイートを別の日に再度引用したりしていた）
@@ -158,6 +161,7 @@ check_code.sh                  # 品質チェック一括実行スクリプト
 - **引用RTは最近のセリフを避ける**: 付けたセリフを`quote_history`の`comment`に残し、直近10件（`content_generator.py`の`RECENT_QUOTE_COMMENTS_TO_AVOID`）の引用で使ったセリフを外して選ぶ。専用コメントを全部使ったばかりのとき、肉の話題なら汎用の文言に替える。寿司など肉以外の話題には汎用の文言が合わないので、いちばん前に使った専用コメントをもう一度使う。汎用の文言も全部使ったばかりなら、いちばん前に使ったものを使う（11月の引用で、同じセリフが2日続いたり3日で戻ったりしていた）
 - **麺類は肉が主役のときだけ引用する**: うどん・ラーメン・そば・パスタの専用コメントを2026-12-12にシートから外した。専用コメントのない食べ物は、肉の話題でなければ引用しないためである。相手が話していない肉を持ち込む返事になりやすく、「麺を肉とみなす」ネタは自分のツイートで使うことにした
 - **独り言は最近のセリフを避ける**: 投稿したセリフをSQLiteの`post_history`に残し、直近に使ったセリフ（候補の6割にあたる本数。19本なら11本）と、直近3回の投稿とほぼ同じ文のセリフ（一致度0.85以上か、片方がもう片方に丸ごと含まれるもの）を外した中から選ぶ（`database.py`の`get_available_template`）。19本・1日3回なら、同じセリフが戻るのは早くても4日後になる。24時間のクールダウン（Redis）も残している（それまでは全体からランダムに選んで24時間以内のものだけ引き直す方式で、同じセリフが28時間後に戻ったり、「肉しか見えない」「肉しか見えていない」が5投稿中3回出たりしていた）
+- **写真付きの独り言**: `config/settings.py`の`PHOTO_POST_SLOTS`の枠（火・金の9:00＝「朝」、土の19:00＝「夜」）に当たる回は、ふだんの独り言の代わりに写真付きで投稿する（投稿の回数は増えない）。写真とセリフの組は非公開シートの`photo_posts`タブ（列は`photo`/`text`/`slot`/`from`/`until`）で管理し、`data/photo_posts.tsv`に書き出す。写真は`data/photos/`（wrenでは`/mnt/data/nikune/photos`へのシンボリックリンク）に置く。どちらもgitignore対象で、コミットしない。同じ写真は1回しか使わず（`photo_post_history`に記録）、期限（`until`）の近い組、シートの上の行の順に出す。写真が残っていない・その日に写真付きで投稿済み・続きもののオチを出す回は、ふだんの独り言になる。写真のアップロードに失敗した回も文だけの独り言を出し、`scripts/check_logs.py`がSlackへ通知する。結果は`post.log`の`📸 Photo post selected:`の行（残り枚数つき）に出る。cronの`--post-now`だけが対象で、`--schedule`とトーンやカテゴリの指定時は写真を付けない
 - **独り言の時間帯指定**: シートの`tweet_templates`タブでトーンを「朝活」にしたセリフは5〜10時台（9:00の回）、「夜更かし」にしたセリフは18時〜翌3時台（19:00の回）にだけ選ばれる。それ以外のトーンのセリフはどの回でも選ばれる。対応は`config/settings.py`の`TIME_LIMITED_TONES`。`--post-now --tone 朝活`のようにトーンを明示したときは時間帯の制限をかけない
 - **独り言の続きもの（前振り→オチ）**: シートの`tweet_templates`タブの`series`列に同じネタ名、`order`列に順番（1が前振り、2がオチ）を入れた組は、続きものとして扱う。オチ（2番目以降）はふだんの候補に入らず、直前の独り言が同じネタの1つ前だったときだけ、次の回で優先して選ばれる（時間帯の制限と24時間のクールダウンは守る。出せなければ、その回は単発のセリフから選ぶ）。前振りは単発のセリフと同じように選ばれるが、続くオチを直近に使っていたら選ばない（前振りが2つあってオチが共通のネタで、2026-12-01と12-02に同じオチが30時間の間に2回出たため）。`series`/`order`列がないTSVもそのまま取り込める（それまではオチが前振りより先に出ることがあった）
 - NGワード（約420語）は設定済み（ローカル・wren双方に配置。詳細は上記Environment Setup Notes参照）

@@ -3,9 +3,11 @@ nikune bot Twitter API client
 Twitter APIとの接続、ツイート投稿などを担当
 """
 
+import base64
 import logging
 import re
 import unicodedata
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, List, Optional
 
@@ -131,6 +133,10 @@ def _truncate_text_preserving_trailing_url(text: str, max_length: int) -> str:
 logger = logging.getLogger(__name__)
 
 
+# X が受け付ける写真の大きさの上限（tweet_image は5MBまで）
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+
+
 class TwitterClient:
     """Twitter API クライアント"""
 
@@ -195,8 +201,43 @@ class TwitterClient:
             logger.error(f"❌ Connection test failed: {e}")
             return False
 
-    def post_tweet(self, text: str) -> Optional[str]:
-        """ツイートを投稿"""
+    def upload_photo(self, path: Path) -> Optional[str]:
+        """
+        写真をアップロードして media_id を返す（失敗したら None。例外は投げない）
+
+        tweepy の media_upload() は旧 API（v1.1）を使うため、v2 のエンドポイントを直接呼ぶ。
+        https://docs.x.com/x-api/media/upload-media
+        """
+        if self.dry_run:
+            logger.info(f"🎭 [DRY RUN] Would upload photo: {path.name}")
+            return "mock_media_id"
+
+        try:
+            if self.client is None:
+                logger.error("❌ Twitter client not initialized")
+                return None
+
+            data = path.read_bytes()
+            if len(data) > MAX_PHOTO_BYTES:
+                logger.error(f"❌ Failed to upload photo: {path.name} is over {MAX_PHOTO_BYTES} bytes")
+                return None
+
+            response = self.client.request(
+                "POST",
+                "/2/media/upload",
+                json={"media": base64.b64encode(data).decode("ascii"), "media_category": "tweet_image"},
+                user_auth=True,
+            )
+            media_id = str(response.json()["data"]["id"])
+            logger.info(f"📸 Photo uploaded: {path.name}")
+            return media_id
+
+        except Exception as e:
+            logger.error(f"❌ Failed to upload photo: {path.name}: {type(e).__name__}: {e}")
+            return None
+
+    def post_tweet(self, text: str, media_ids: Optional[List[str]] = None) -> Optional[str]:
+        """ツイートを投稿（media_ids は upload_photo() の戻り値）"""
         if self.dry_run:
             logger.info(f"🎭 [DRY RUN] Would post tweet: {text}")
             return "mock_tweet_id"
@@ -215,7 +256,10 @@ class TwitterClient:
                 text = _truncate_text_preserving_trailing_url(text, 280)
 
             # ツイート投稿
-            response = self.client.create_tweet(text=text)
+            if media_ids:
+                response = self.client.create_tweet(text=text, media_ids=media_ids)
+            else:
+                response = self.client.create_tweet(text=text)
             tweet_id = response.data["id"]
 
             logger.info(f"✅ Tweet posted successfully! ID: {tweet_id}")

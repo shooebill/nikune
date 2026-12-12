@@ -174,6 +174,17 @@ class DatabaseManager:
         """
         )
 
+        # 写真付きの独り言の履歴テーブル（同じ写真を2回使わないために使う。--setup-db でも消さない）
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS photo_post_history (
+                photo TEXT PRIMARY KEY,
+                tweet_id TEXT NOT NULL,
+                posted_at TEXT NOT NULL
+            )
+        """
+        )
+
         self.sqlite_conn.commit()
         logger.info("✅ SQLite tables created")
 
@@ -384,6 +395,30 @@ class DatabaseManager:
         cursor = self.sqlite_conn.cursor()
         cursor.execute("SELECT template_text FROM post_history ORDER BY id DESC LIMIT ?", (limit,))
         return [str(row["template_text"]) for row in cursor.fetchall()]
+
+    def record_photo_post(self, photo: str, tweet_id: str, posted_at: Optional[datetime] = None) -> None:
+        """写真付きの独り言を投稿した記録を保存する"""
+        cursor = self.sqlite_conn.cursor()
+        cursor.execute(
+            "INSERT OR REPLACE INTO photo_post_history (photo, tweet_id, posted_at) VALUES (?, ?, ?)",
+            (photo, str(tweet_id), (posted_at or datetime.now()).isoformat()),
+        )
+        self.sqlite_conn.commit()
+
+    def get_photo_post_times(self) -> Dict[str, datetime]:
+        """投稿済みの写真のファイル名と、投稿した時刻を返す"""
+        cursor = self.sqlite_conn.cursor()
+        cursor.execute("SELECT photo, posted_at FROM photo_post_history")
+        return {str(row["photo"]): datetime.fromisoformat(row["posted_at"]) for row in cursor.fetchall()}
+
+    def has_pending_follow_up(self, now: Optional[datetime] = None) -> bool:
+        """直前の独り言が続きものの前振りで、次にオチを出せる状態か"""
+        hour = (now or datetime.now()).hour
+        templates = [
+            t for t in self.get_templates(active_only=True) if hour in TIME_LIMITED_TONES.get(t["tone"], ALL_HOURS)
+        ]
+        follow_up = self._follow_up_of_last_post(templates)
+        return follow_up is not None and self.can_use_template(int(follow_up["id"]))
 
     # ===== 動的データ管理（Redis） =====
 
