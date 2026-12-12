@@ -960,7 +960,7 @@ class ContentGenerator:
                 （専用コメントが投稿の内容と食い違ったときの選び直し用）
             exclude_meat: True にすると肉のキーワードを数えずに選ぶ（get_food_keyword_score と同じ）
             meal: 写真の判定（Claude）で分かった食事の種類。省略時は本文の言葉から決める（detect_meal）
-            light: 写真の判定で分かった昼か夜か。時間帯の一言はこの2つと投稿時刻が食い違えば付けない
+            light: 写真の判定で分かった昼か夜か。時間帯の一言は、この2つのどちらかが投稿時刻と合うときだけ付ける
                 （_time_bucket_for を参照）
         """
         try:
@@ -1105,12 +1105,13 @@ class ContentGenerator:
         return "time_other"
 
     def _time_bucket_for(self, current_hour: int, meal: Optional[str], light: Optional[str]) -> Optional[str]:
-        """時間帯の一言の bucket を決める。投稿の中身と時刻が食い違えば None（一言を付けない）
+        """時間帯の一言の bucket を決める。投稿の中身と時刻が合うと分かったときだけ返す（それ以外は None）
 
         1. 本文から食事の種類が分かれば、それが投稿時刻の時間帯と同じときだけ付ける
            （18時台に投稿されたランチの話に「夜ごはん」の一言を付けたことがあった）
         2. 食事の種類が分からず写真の明るさが分かれば、投稿時刻の時間帯と矛盾しないときだけ付ける
-        3. どちらも分からなければ、投稿時刻で決める（従来どおり）
+        3. どちらも分からなければ付けない
+           （前の日の食べ過ぎを振り返る朝の投稿に「朝から幸せね〜」を付けたことがあった）
         """
         bucket = self._time_bucket(current_hour)
         if meal in self._MEAL_BUCKETS:
@@ -1118,7 +1119,7 @@ class ContentGenerator:
         elif light in self._LIGHT_BUCKETS:
             matched = bucket in self._LIGHT_BUCKETS[light]
         else:
-            return bucket
+            matched = False
         if not matched:
             logger.info(f"🕒 Time phrase skipped: meal={meal} light={light} posted={bucket}")
             return None
