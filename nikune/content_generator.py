@@ -582,6 +582,10 @@ class ContentGenerator:
             logger.error(f"❌ Failed to process template: {e}")
             return None
 
+    def photo_tweet_text(self, text: str) -> str:
+        """写真付きの独り言のセリフに署名🐻を付ける"""
+        return self._apply_signature(text)
+
     def _apply_signature(self, content: str) -> str:
         """
         通常投稿に絵文字ルールを適用する

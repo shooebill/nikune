@@ -27,6 +27,8 @@ data/templates.db
 data/tweet_templates.tsv
 data/tweet_templates.generated.tsv
 data/quote_comments.tsv
+data/photo_posts.tsv
+data/photos
 data/persona.tsv
 
 # NGワードリスト（本番運用の実データ、非公開）

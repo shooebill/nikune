@@ -134,6 +134,7 @@ def _make_scheduler_manager_mock() -> "tuple[mock.MagicMock, mock.MagicMock]":
     """SchedulerManagerのコンテキストマネージャーとしての振る舞いをモックする。"""
     scheduler_instance = mock.MagicMock()
     scheduler_instance.db_manager = mock.MagicMock()
+    scheduler_instance.select_photo_post.return_value = None  # 写真付きの枠ではない回
     scheduler_instance.__enter__ = mock.Mock(return_value=scheduler_instance)
     scheduler_instance.__exit__ = mock.Mock(return_value=False)
 

@@ -8,6 +8,7 @@ import logging
 import random
 import threading
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import schedule
@@ -17,6 +18,7 @@ from nikune.auto_quote_retweeter import AutoQuoteRetweeter
 from nikune.content_generator import ContentGenerator
 from nikune.database import DatabaseManager
 from nikune.jev_checker import JevChecker
+from nikune.photo_posts import PhotoPost, current_slot, load_photo_posts, pick_photo_post
 from nikune.post_safety import PostSafetyVerdict, evaluate_post, should_post
 from nikune.twitter_client import TwitterClient
 from nikune.utils import log_errors
@@ -327,9 +329,67 @@ class SchedulerManager:
         except Exception as e:
             logger.error(f"❌ Failed to stop scheduler: {e}")
 
+    def select_photo_post(self, now: Optional[datetime] = None) -> Optional[PhotoPost]:
+        """
+        今の回が写真付きの独り言の枠なら、出す写真とセリフの組を返す（なければ None）
+
+        次の回は写真にせず、ふだんの独り言を出す:
+            - その日にもう写真付きで投稿しているとき
+            - 直前の独り言が続きものの前振りで、次にオチを出せるとき（間に写真が入るとネタが切れるため）。
+              ただし期限のある写真は、その回を逃すと出せなくなることがあるので優先する
+
+        どんな失敗でも例外を投げない（写真の都合で独り言を止めない）。
+        """
+        now = now or datetime.now()
+        try:
+            if current_slot(now) is None:
+                return None
+            posted = self.db_manager.get_photo_post_times()
+            if any(posted_at.date() == now.date() for posted_at in posted.values()):
+                return None
+            photo_post = pick_photo_post(load_photo_posts(), now, posted.keys())
+            if photo_post and photo_post.until is None and self.db_manager.has_pending_follow_up(now):
+                logger.info("📸 Photo post postponed: a follow-up line comes first")
+                return None
+            return photo_post
+        except Exception as e:  # noqa: BLE001 - 写真を選べなくても、ふだんの独り言は出す
+            logger.error(f"❌ Failed to select a photo post: {e}")
+            return None
+
+    def _post_photo(self, photo_post: PhotoPost) -> Optional[bool]:
+        """
+        写真付きの独り言を投稿する
+
+        Returns:
+            投稿できたか。写真をアップロードできなかったときは None（呼び出し元がふだんの独り言を出す）
+        """
+        text = self.content_generator.photo_tweet_text(photo_post.text)
+        if not self.pre_post_check(text, route="photo"):
+            return False
+
+        media_id = self.twitter_client.upload_photo(photo_post.path)
+        if media_id is None:
+            return None
+
+        tweet_id = self.twitter_client.post_tweet(text, media_ids=[media_id])
+        if not tweet_id:
+            logger.error("❌ Failed to post tweet")
+            return False
+
+        logger.info(f"🎉 Tweet posted successfully! ID: {tweet_id}")
+        logger.info(f"📝 Content: {text} (photo: {photo_post.photo})")
+        try:
+            self.db_manager.record_photo_post(photo_post.photo, tweet_id)
+        except Exception as e:  # noqa: BLE001 - 投稿は済んでいるので失敗扱いにしない（ERROR は通知される）
+            logger.error(f"❌ Failed to record photo post ({photo_post.photo}): {e}")
+        return True
+
     def post_now(self, category: Optional[str] = None, tone: Optional[str] = None) -> bool:
         """
         即座にツイートを投稿
+
+        写真付きの独り言の枠に当たる回は、写真付きで投稿する（select_photo_post 参照）。
+        カテゴリやトーンを指定したときは、写真付きにはしない。
 
         Args:
             category: カテゴリ指定
@@ -340,6 +400,12 @@ class SchedulerManager:
         """
         try:
             logger.info("📤 Posting tweet now...")
+
+            if category is None and tone is None and (photo_post := self.select_photo_post()) is not None:
+                posted = self._post_photo(photo_post)
+                if posted is not None:
+                    return posted
+                logger.warning("⚠️ Posting a text-only tweet instead of the photo post")
 
             # コンテンツ生成（この時点ではテンプレートのクールダウンは消費されない）
             generated = self.content_generator.generate_tweet_content(category=category, tone=tone)

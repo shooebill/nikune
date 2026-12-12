@@ -112,6 +112,13 @@ TIME_LIMITED_TONES: dict[str, frozenset[int]] = {
     "夜更かし": frozenset([18, 19, 20, 21, 22, 23, 0, 1, 2, 3]),  # 18時〜翌3時台（19:00の回）
 }
 
+# 写真付きの独り言を出す枠（枠の名前 → (曜日, 出してよい「時」)。曜日は月曜が0）。
+# この枠に当たる回は、ふだんの独り言の代わりに写真付きで投稿する（投稿の回数は増えない）
+PHOTO_POST_SLOTS: dict[str, tuple[frozenset[int], frozenset[int]]] = {
+    "朝": (frozenset([1, 4]), frozenset(range(5, 11))),  # 火・金の9:00の回（起きたときの写真）
+    "夜": (frozenset([5]), frozenset(range(18, 24))),  # 土の19:00の回
+}
+
 TIME_SETTINGS = {
     "MORNING_START": 6,
     "MORNING_END": 10,

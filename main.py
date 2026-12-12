@@ -196,6 +196,12 @@ def post_now_command(
                     print("❌ Failed to setup sample data")
                     return False
 
+                if dry_run and category is None and tone is None and (photo_post := scheduler.select_photo_post()):
+                    photo_text = scheduler.content_generator.photo_tweet_text(photo_post.text)
+                    _print_dry_run_check(scheduler.run_pre_post_check(photo_text, route="photo(dry-run)"))
+                    print(f"🔍 [DRY RUN] Would post: {photo_text} (photo: {photo_post.path})")
+                    return True
+
                 if dry_run:
                     # ドライランモード: コンテンツ生成のみ（実際には投稿しないため、
                     # テンプレートのクールダウンも消費しない）
