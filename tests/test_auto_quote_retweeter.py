@@ -312,6 +312,8 @@ class CrossRunRateLimitTests(TestCase):
         post.assert_called_once()
         db.record_quote.assert_called_once()
         self.assertEqual(db.record_quote.call_args.args[:2], ("t1", "q1"))
+        # 次から同じセリフを避けられるよう、投稿したままの文を残す
+        self.assertEqual(db.record_quote.call_args.args[5], post.call_args.args[2])
 
     def test_tweet_quoted_in_previous_run_is_skipped(self) -> None:
         db = _make_db_mock()

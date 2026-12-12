@@ -159,6 +159,17 @@ class QuoteHistoryTests(TestCase):
 
         self.assertEqual(db.get_quoted_authors_since(now - timedelta(days=3)), {"syokojiro"})
 
+    def test_recent_quote_comments_are_returned_newest_first(self) -> None:
+        from datetime import datetime
+
+        db = _make_db_manager_without_connections()
+        db.record_quote("1", "a", 2, datetime(2026, 12, 1), "u", "🐻 古い")
+        db.record_quote("2", "b", 2, datetime(2026, 12, 3), "u", "🐻 新しい")
+        db.record_quote("3", "c", 2, datetime(2026, 12, 4))  # セリフを記録する前の引用
+
+        self.assertEqual(db.get_recent_quote_comments(10), ["🐻 新しい", "🐻 古い"])
+        self.assertEqual(db.get_recent_quote_comments(1), ["🐻 新しい"])
+
     def test_old_quote_history_gets_author_column(self) -> None:
         # アカウント名の列がないころに作ったDBでも、起動時に列を足して記録できる
         import tempfile
@@ -180,6 +191,7 @@ class QuoteHistoryTests(TestCase):
 
             self.assertTrue(db.has_quoted("111"))
             self.assertEqual(db.get_quoted_authors_since(datetime(2026, 10, 1)), {"someone"})
+            self.assertEqual(db.get_recent_quote_comments(10), [])
             db.sqlite_conn.close()
 
     def test_clear_all_templates_keeps_quote_history(self) -> None:

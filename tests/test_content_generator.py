@@ -418,6 +418,46 @@ class QuoteTimePhraseAttachmentTests(TestCase):
         self.assertEqual(self.generator._time_phrases, {"time_dinner": ["夜の一言A", "夜の一言B"]})
 
 
+class AvoidRecentQuoteCommentTests(TestCase):
+    """直近の引用RTで使ったセリフを避けて選ぶことの確認
+    （11月に同じセリフが2日続いたり、3日で戻ったりしていたための対応）"""
+
+    def setUp(self) -> None:
+        self.generator = _make_generator()
+        self.generator._specific_keyword_comments = [("寿司", ["寿司A！", "寿司B！"]), ("唐揚げ", ["唐揚げA！"])]
+        self.generator._default_quote_comments = ["汎用A！", "汎用B！"]
+        self.generator._medium_priority_comments = ["肉ね！", "肉だ！"]
+
+    def _picked(self, text: str, recent: list[str]) -> set[str]:
+        self.generator.db_manager.get_recent_quote_comments.return_value = recent  # type: ignore[attr-defined]
+        return {self.generator.generate_quote_comment(text) for _ in range(40)}
+
+    def test_recent_dedicated_line_is_avoided(self) -> None:
+        self.assertEqual(self._picked("寿司たべた", ["🐻 寿司A！"]), {"🐻 寿司B！"})
+
+    def test_meat_topic_falls_back_to_generic_lines(self) -> None:
+        picked = self._picked("唐揚げたべた", ["🐻 唐揚げA！ 🥩", "🐻 汎用A！ 🍖"])
+
+        self.assertTrue(picked)
+        self.assertTrue(all(comment.startswith("🐻 汎用B！") for comment in picked), picked)
+
+    def test_non_meat_topic_reuses_the_oldest_dedicated_line(self) -> None:
+        self.assertEqual(self._picked("寿司たべた", ["🐻 寿司B！", "🐻 寿司A！"]), {"🐻 寿司A！"})
+
+    def test_generic_lines_reuse_the_oldest_when_all_are_recent(self) -> None:
+        picked = self._picked("お肉たべた", ["🐻 肉だ！ 🥩", "🐻 肉ね！ 朝から幸せね〜 🍖", "🐻 肉だ！ 🥩"])
+
+        self.assertTrue(all(comment.startswith("🐻 肉ね！") for comment in picked), picked)
+
+    def test_line_with_a_time_phrase_counts_as_used(self) -> None:
+        picked = self._picked("お肉たべた", ["🐻 肉ね！ 朝から幸せね〜 🍖"])
+
+        self.assertTrue(all(comment.startswith("🐻 肉だ！") for comment in picked), picked)
+
+    def test_line_contained_in_another_line_is_not_treated_as_used(self) -> None:
+        self.assertIsNone(self.generator._last_used("肉ね！", ["🐻 うお肉ね！"]))
+
+
 class WrittenQuoteCommentTests(TestCase):
     """書かせたセリフの形とNGワードを確かめることの確認"""
 

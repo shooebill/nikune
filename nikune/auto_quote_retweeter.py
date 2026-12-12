@@ -418,7 +418,12 @@ class AutoQuoteRetweeter:
 
                                 logger.info(f"✅ Successfully posted quote tweet: {quote_id}")
                                 self.db_manager.record_quote(
-                                    str(tweet.id), str(quote_id), score, self.last_quote_time, author_username
+                                    str(tweet.id),
+                                    str(quote_id),
+                                    score,
+                                    self.last_quote_time,
+                                    author_username,
+                                    comment,
                                 )
                                 if author_username:
                                     recent_authors.add(author_username.lower())
