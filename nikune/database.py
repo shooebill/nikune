@@ -477,6 +477,8 @@ class DatabaseManager:
                続きもの（series）の2番目以降も外す。直前の投稿が同じ続きものの1つ前だったときだけ、
                ここで外す前に「続き」として優先して選ぶ（前振りの次の回にオチが出る）
             1. 直近に使ったセリフ（候補全体の RECENT_AVOID_RATIO にあたる本数）を外す
+               続きものの前振りは、続くオチを直近に使っていたときも外す（前振りが複数あってオチが
+               共通のネタで、別の前振りから同じオチがすぐに戻ってくるため）
             2. 直近 SIMILAR_LOOKBACK 回の投稿とほぼ同じ文（一部だけ違うセリフ）を外す
 
         候補がなくなったら 2 → 1 の順に条件をゆるめる（0 はゆるめない）。24時間のクールダウン
@@ -559,7 +561,19 @@ class DatabaseManager:
                 for last in last_posts
             )
 
-        not_recent = [t for t in templates if t["template"] not in recently_used]
+        # 続きものの2番目以降は templates に入っていないので、時間帯で絞る前の全体から調べる
+        recent_later_steps = [
+            t for t in self.get_templates(active_only=True) if _is_later_step(t) and t["template"] in recently_used
+        ]
+
+        def leads_to_recent_line(template: Dict[str, str]) -> bool:
+            return any(
+                step["series"] == template["series"]
+                and int(step["series_order"]) > int(template.get("series_order") or 1)
+                for step in recent_later_steps
+            )
+
+        not_recent = [t for t in templates if t["template"] not in recently_used and not leads_to_recent_line(t)]
         not_similar = [t for t in not_recent if not too_similar(t["template"])]
 
         skipped = len(templates) - len(not_similar)
