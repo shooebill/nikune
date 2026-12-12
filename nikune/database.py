@@ -157,6 +157,9 @@ class DatabaseManager:
         quote_columns = {row["name"] for row in cursor.execute("PRAGMA table_info(quote_history)")}
         if "author_username" not in quote_columns:
             cursor.execute("ALTER TABLE quote_history ADD COLUMN author_username TEXT")
+        # 付けたセリフの列（最近使ったセリフを避けて選ぶために使う）
+        if "comment" not in quote_columns:
+            cursor.execute("ALTER TABLE quote_history ADD COLUMN comment TEXT")
 
         # 独り言ツイートの履歴テーブル（最近使ったセリフを避けて選ぶために使う。--setup-db でも消さない。
         # テンプレートを入れ直すとIDが変わるので、セリフの本文も持っておく）
@@ -284,6 +287,7 @@ class DatabaseManager:
         priority_score: int,
         quoted_at: datetime,
         author_username: Optional[str] = None,
+        comment: Optional[str] = None,
     ) -> None:
         """
         引用RTした記録を保存する
@@ -294,15 +298,23 @@ class DatabaseManager:
             priority_score: 引用元ツイートの優先度スコア
             quoted_at: 投稿時刻（ローカル時刻）
             author_username: 引用元ツイートの投稿者のアカウント名（@なし）
+            comment: 付けたセリフ（🐻署名や時間帯の一言も含む、投稿したままの文）
         """
         cursor = self.sqlite_conn.cursor()
         cursor.execute(
             """
             INSERT OR REPLACE INTO quote_history
-                (source_tweet_id, quote_tweet_id, priority_score, quoted_at, author_username)
-            VALUES (?, ?, ?, ?, ?)
+                (source_tweet_id, quote_tweet_id, priority_score, quoted_at, author_username, comment)
+            VALUES (?, ?, ?, ?, ?, ?)
         """,
-            (str(source_tweet_id), str(quote_tweet_id), priority_score, quoted_at.isoformat(), author_username),
+            (
+                str(source_tweet_id),
+                str(quote_tweet_id),
+                priority_score,
+                quoted_at.isoformat(),
+                author_username,
+                comment,
+            ),
         )
         self.sqlite_conn.commit()
 
@@ -342,6 +354,14 @@ class DatabaseManager:
             (since.isoformat(),),
         )
         return {str(row["author_username"]).lower() for row in cursor.fetchall()}
+
+    def get_recent_quote_comments(self, limit: int) -> List[str]:
+        """最近の引用RTに付けたセリフを新しい順に返す（セリフを記録する前の引用は含まれない）"""
+        cursor = self.sqlite_conn.cursor()
+        cursor.execute(
+            "SELECT comment FROM quote_history WHERE comment IS NOT NULL ORDER BY quoted_at DESC LIMIT ?", (limit,)
+        )
+        return [str(row["comment"]) for row in cursor.fetchall()]
 
     # ===== 独り言ツイートの履歴（SQLite） =====
 

@@ -9,7 +9,7 @@ import random
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from config.settings import BOT_NAME, NG_KEYWORDS, TIME_SETTINGS
 
@@ -972,11 +972,10 @@ class ContentGenerator:
                 return self._decorate_comment("肉ね！", is_meat_topic=True)  # フォールバック
 
             # 優先度レベルに基づいてコメント選択（絵文字を含まない素のテキスト）
-            is_dedicated = use_dedicated and self.has_dedicated_quote_comment(score_info["matched_keywords"])
-            base_comment = self._select_comment_by_priority(
+            base_comment, is_dedicated = self._select_quote_line(
                 score_info["highest_priority_level"],
                 score_info["matched_keywords"] if use_dedicated else [],
-                original_tweet_text,
+                score_info["is_meat_topic"],
             )
 
             # 時間帯に応じた追加コメント。専用コメントと疑問形のセリフには付けない
@@ -1002,35 +1001,59 @@ class ContentGenerator:
             logger.error(f"❌ Error generating quote comment: {e}")
             return self._decorate_comment("肉ね！", is_meat_topic=True)  # フォールバック
 
-    def _select_comment_by_priority(self, priority_level: str, matched_keywords: List[str], original_text: str) -> str:
+    # 直近この件数の引用RTに付けたセリフは避けて選ぶ（1日1回・当選率75%なら2週間弱ぶん）
+    RECENT_QUOTE_COMMENTS_TO_AVOID = 10
+
+    def _select_quote_line(
+        self, priority_level: str, matched_keywords: List[str], is_meat_topic: bool
+    ) -> Tuple[str, bool]:
         """
-        優先度レベルに基づいてコメントを選択（絵文字を含まない素のテキストを返す）
+        キーワードと優先度からセリフを選び、（絵文字を含まない素のテキスト, 専用コメントか）を返す
+
+        専用コメントがあれば優先度より先に使う（HIGH優先度キーワードの多くは専用コメントの対象でもあるため、
+        先に判定しないと専用コメントが選ばれなくなる）。直近の引用RTで使ったセリフは避ける:
+
+            1. まだ使っていない専用コメント
+            2. 専用コメントが全部使ったばかりなら、肉の話題のときは汎用の文言
+               （汎用の文言は肉のセリフなので、寿司などの肉以外の話題では使わない）
+            3. それも全部使ったばかりなら、その中でいちばん前に使ったもの
 
         絵文字の付与は行わない。呼び出し元（generate_quote_comment）が
         _decorate_comment() で一元的に絵文字ルールを適用する。
         """
-        try:
-            # 特定キーワードに対する専用コメント（優先度レベルより先に判定する。
-            # HIGH優先度キーワードの多くはこちらの対象でもあるため、先に判定しないと
-            # 専用コメントが選ばれることがなくなってしまう）
-            dedicated_comments = self._dedicated_quote_comments(matched_keywords)
-            if dedicated_comments:
-                return random.choice(dedicated_comments)
+        recent = list(self.db_manager.get_recent_quote_comments(self.RECENT_QUOTE_COMMENTS_TO_AVOID))
 
-            # 高優先度キーワード用の特別なコメント
-            if priority_level == "HIGH":
-                return random.choice(self._high_priority_comments)
+        dedicated = self._dedicated_quote_comments(matched_keywords)
+        if dedicated:
+            unused = [line for line in dedicated if self._last_used(line, recent) is None]
+            if unused:
+                return random.choice(unused), True
+            if not is_meat_topic:
+                return self._least_recently_used(dedicated, recent), True
+            logger.info("🧹 Dedicated comments were all used recently, using a generic one")
 
-            # 中優先度用のコメント
-            if priority_level == "MEDIUM":
-                return random.choice(self._medium_priority_comments)
+        generic = {"HIGH": self._high_priority_comments, "MEDIUM": self._medium_priority_comments}.get(
+            priority_level, self._default_quote_comments
+        )
+        unused = [line for line in generic if self._last_used(line, recent) is None]
+        return (random.choice(unused) if unused else self._least_recently_used(generic, recent)), False
 
-            # 低優先度・デフォルト用のコメント
-            return random.choice(self._default_quote_comments)
+    @staticmethod
+    def _last_used(line: str, recent: List[str]) -> Optional[int]:
+        """セリフを何件前の引用RTで使ったか（0が直近）。recent になければ None
 
-        except Exception as e:
-            logger.error(f"❌ Error selecting comment by priority: {e}")
-            return random.choice(self._default_quote_comments)
+        recent は投稿したままの文（🐻署名・時間帯の一言・🥩🍖付き）なので、署名を外した先頭で比べる。
+        「肉ね！ ウフッ」のように同じ言葉で始まるセリフを使ったときも、「肉ね！」を使ったものとして扱う。
+        """
+        for index, comment in enumerate(recent):
+            body = comment.removeprefix(SIGNATURE_EMOJI).strip()
+            if body == line or body.startswith(f"{line} "):
+                return index
+        return None
+
+    def _least_recently_used(self, lines: List[str], recent: List[str]) -> str:
+        """いちばん前に使ったセリフを返す"""
+        return max(lines, key=lambda line: self._last_used(line, recent) or 0)
 
     def _dedicated_quote_comments(self, matched_keywords: List[str]) -> List[str]:
         """マッチしたキーワードに対する専用コメント（なければ空リスト）"""
