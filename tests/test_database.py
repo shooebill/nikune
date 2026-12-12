@@ -239,7 +239,8 @@ class AvoidRecentTemplateTests(TestCase):
         self.assertTrue(picked <= {"セリフ6", "セリフ7", "セリフ8", "セリフ9"})
 
     def test_same_line_does_not_return_until_enough_other_lines_were_posted(self) -> None:
-        db = _db_with_templates([f"セリフ{i}" for i in range(19)])
+        # 「セリフ1」が「セリフ10」に含まれて似た文の扱いにならないよう、番号は2桁にする
+        db = _db_with_templates([f"セリフ{i:02d}" for i in range(19)])
         posted: List[str] = []
         for _ in range(200):
             template = db.get_available_template()
@@ -390,6 +391,28 @@ class SeriesOrderTests(TestCase):
         picked = {db.get_available_template()["template"] for _ in range(80)}  # type: ignore[index]
 
         self.assertNotIn("オチ", picked)
+
+    def test_setup_is_not_picked_while_its_shared_punchline_is_recent(self) -> None:
+        # 前振りが2つあるネタで、オチが30時間のうちに2回出たための対応
+        db = self._db()
+        db.add_template("日常", "ボケ", "もう一つの前置き", series="ネタ", series_order=1)
+        db.record_post(_template_id(db, "前振り"))
+        db.record_post(_template_id(db, "オチ"))
+        db.record_post(_template_id(db, "単発0"))
+
+        picked = {db.get_available_template()["template"] for _ in range(80)}  # type: ignore[index]
+
+        self.assertEqual(picked, {"単発1", "単発2", "単発3", "単発4"})
+
+    def test_setup_comes_back_once_its_punchline_is_no_longer_recent(self) -> None:
+        db = self._db()
+        db.add_template("日常", "ボケ", "もう一つの前置き", series="ネタ", series_order=1)
+        for text in ("前振り", "オチ", "単発0", "単発1", "単発2", "単発3"):
+            db.record_post(_template_id(db, text))
+
+        picked = {db.get_available_template()["template"] for _ in range(80)}  # type: ignore[index]
+
+        self.assertIn("もう一つの前置き", picked)
 
     def test_punchline_outside_its_time_window_is_skipped(self) -> None:
         db = _make_db_manager_without_connections()
