@@ -762,6 +762,8 @@ class WrittenCommentTests(TestCase):
         fits: bool = True,
         safety: str = "ok",
         has_persona: bool = True,
+        roll: float = 0.0,
+        fits_sequence: list[bool] | None = None,
     ) -> tuple[Dict[str, Any], mock.MagicMock, mock.MagicMock]:
         photo_checker = mock.MagicMock(spec=PhotoChecker)
         photo_checker.enabled = True
@@ -772,6 +774,8 @@ class WrittenCommentTests(TestCase):
             None if text is None else WrittenComment(text=text, model="writer") for text in (written or [self.WRITTEN])
         ]
         photo_checker.comment_fits.return_value = CommentVerdict(fits=fits, reason="test")
+        if fits_sequence is not None:
+            photo_checker.comment_fits.side_effect = [CommentVerdict(fits=f, reason="test") for f in fits_sequence]
         retweeter = AutoQuoteRetweeter(db_manager=_make_db_mock(), dry_run=True, photo_checker=photo_checker)
         retweeter.dry_run = False
         retweeter.persona = [{"content": "テスト用のペルソナ"}] if has_persona else None
@@ -784,6 +788,7 @@ class WrittenCommentTests(TestCase):
                 "nikune.auto_quote_retweeter.post_safety.evaluate_post",
                 return_value=PostSafetyVerdict(decision=safety),  # type: ignore[arg-type]
             ),
+            mock.patch("nikune.auto_quote_retweeter.random.random", return_value=roll),
         ):
             results = retweeter.check_and_quote_tweets()
         return results, post, photo_checker
@@ -882,6 +887,54 @@ class WrittenCommentTests(TestCase):
         _, post, _ = self._run([_food_tweet("t1", "焼肉を食べに行く予定")], safety="disabled")
 
         self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
+
+
+class WriteInsteadOfGenericTests(WrittenCommentTests):
+    """料理の写真がある肉の話題で、汎用の文言しか選べないときはセリフを書かせることの確認
+    （汎用の文言は11種類しかなく、専用コメントのない肉料理が続くと同じ返事に偏るため）"""
+
+    MEAT_PHOTO = {"t1": PhotoVerdict(is_food=True, shows_meat=True, dishes=["豚丼"])}
+
+    def test_meat_post_with_a_food_photo_and_no_dedicated_comment_gets_a_written_comment(self) -> None:
+        results, post, photo_checker = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO)
+
+        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
+        self.assertEqual(photo_checker.write_comment.call_args.args[3], ["https://example.com/t1.jpg"])
+        self.assertEqual(results["written_comments"], 1)
+
+    def test_some_posts_keep_the_generic_line(self) -> None:
+        _, post, photo_checker = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO, roll=0.9)
+
+        post.assert_called_once()
+        self.assertNotIn(self.WRITTEN, post.call_args.args[2])
+        photo_checker.write_comment.assert_not_called()
+
+    def test_unused_dedicated_comment_is_used_without_writing(self) -> None:
+        verdicts = {"t1": PhotoVerdict(is_food=True, shows_meat=True, dishes=["寿司"])}
+
+        _, post, photo_checker = self._run([_photo_tweet("t1", "寿司")], verdicts)
+
+        self.assertIn(self.DEDICATED, post.call_args.args[2])
+        photo_checker.write_comment.assert_not_called()
+
+    def test_template_is_used_when_the_written_comment_is_unusable(self) -> None:
+        results, post, _ = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO, fits_sequence=[False, True])
+
+        post.assert_called_once()
+        self.assertNotIn(self.WRITTEN, post.call_args.args[2])
+        self.assertEqual(results["written_comment_rejected"], 1)
+
+    def test_nothing_is_quoted_when_writing_is_unavailable_for_a_food_photo(self) -> None:
+        results, post, _ = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO, written=[None])
+
+        post.assert_not_called()
+        self.assertEqual(results["comment_check_unavailable"], 1)
+
+    def test_template_is_used_without_persona(self) -> None:
+        _, post, photo_checker = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO, has_persona=False)
+
+        post.assert_called_once()
+        photo_checker.write_comment.assert_not_called()
 
 
 class _MeatFocusRunner:
