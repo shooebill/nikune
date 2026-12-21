@@ -457,6 +457,15 @@ class AvoidRecentQuoteCommentTests(TestCase):
     def test_line_contained_in_another_line_is_not_treated_as_used(self) -> None:
         self.assertIsNone(self.generator._last_used("肉ね！", ["🐻 うお肉ね！"]))
 
+    def test_unused_dedicated_comment_is_reported(self) -> None:
+        self.generator.db_manager.get_recent_quote_comments.return_value = ["🐻 寿司A！"]  # type: ignore[attr-defined]
+
+        self.assertTrue(self.generator.has_unused_dedicated_comment(["寿司"]))
+        self.assertFalse(self.generator.has_unused_dedicated_comment([]))
+        self.generator.db_manager.get_recent_quote_comments.return_value = ["🐻 唐揚げA！ 🥩"]  # type: ignore[attr-defined]
+        self.assertFalse(self.generator.has_unused_dedicated_comment(["唐揚げ"]))
+        self.assertFalse(self.generator.has_unused_dedicated_comment(["豚丼"]))
+
 
 class WrittenQuoteCommentTests(TestCase):
     """書かせたセリフの形とNGワードを確かめることの確認"""

@@ -1042,6 +1042,18 @@ class ContentGenerator:
         unused = [line for line in generic if self._last_used(line, recent) is None]
         return (random.choice(unused) if unused else self._least_recently_used(generic, recent)), False
 
+    def has_unused_dedicated_comment(self, matched_keywords: List[str]) -> bool:
+        """マッチしたキーワードに、直近の引用RTでまだ使っていない専用コメントがあるか
+
+        ない投稿では、肉の話題なら汎用の文言（「肉ね！」など）を選ぶことになる（_select_quote_line）。
+        呼び出し側は、その代わりに投稿に合わせたセリフを書かせるかどうかの判断に使う。
+        """
+        dedicated = self._dedicated_quote_comments(matched_keywords)
+        if not dedicated:
+            return False
+        recent = list(self.db_manager.get_recent_quote_comments(self.RECENT_QUOTE_COMMENTS_TO_AVOID))
+        return any(self._last_used(line, recent) is None for line in dedicated)
+
     @staticmethod
     def _last_used(line: str, recent: List[str]) -> Optional[int]:
         """セリフを何件前の引用RTで使ったか（0が直近）。recent になければ None

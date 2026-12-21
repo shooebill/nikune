@@ -4,6 +4,7 @@ nikune bot auto quote retweeter
 """
 
 import logging
+import random
 import threading
 import time
 from collections import OrderedDict
@@ -39,6 +40,10 @@ CLEANUP_WARNING_THRESHOLD = 0.9  # クリーンアップ警告の閾値
 API_RETRY_DELAY_SECONDS = 60  # API エラー後の待機時間（秒）
 MAX_TIMELINE_FETCH_RETRIES = 2  # タイムライン取得の最大リトライ回数
 API_BACKOFF_MULTIPLIER = 2  # バックオフ倍率（指数的バックオフ）
+
+# 料理の写真がある肉の話題で、まだ使っていない専用コメントがないとき、汎用の文言の代わりにセリフを書かせる確率。
+# 残りは汎用の文言（「肉ね！」など）のまま。短い返しもキャラクターの味なので、すべては置き換えない
+WRITE_INSTEAD_OF_GENERIC_CHANCE = 2 / 3
 
 # ログ設定
 logger = logging.getLogger(__name__)
@@ -671,7 +676,9 @@ class AutoQuoteRetweeter:
         """投稿の内容と食い違わないセリフを返す。合うものがなければ None
 
         料理の写真がある投稿（food_photo）はテンプレートから選ぶ。テンプレートのセリフは目の前の料理への
-        反応として書いてあるためである。写真がない・写真が料理ではない・写真を見ていない投稿には、
+        反応として書いてあるためである。ただし肉の話題で、まだ使っていない専用コメントがないとき
+        （汎用の文言になるとき）は、WRITE_INSTEAD_OF_GENERIC_CHANCE の確率で投稿に合わせたセリフを書かせる。
+        書いたセリフが使えなければテンプレートから選ぶ。写真がない・写真が料理ではない・写真を見ていない投稿には、
         投稿に合わせたセリフを書かせる（_written_comment。肉の話題の投稿だけで、それ以外は呼び出し側で
         引用しない）。本番ペルソナのファイルがない環境では書かせず、
         テンプレートから選ぶ。
@@ -693,6 +700,13 @@ class AutoQuoteRetweeter:
 
         if not food_photo and self.persona is not None:
             return self._written_comment(tweet, photo_urls, score_info, results)
+
+        if self._should_write_instead_of_generic(score_info):
+            logger.info(f"✍️ No unused dedicated comment, writing one instead of a generic line: tweet={tweet.id}")
+            written = self._written_comment(tweet, photo_urls, score_info, results)
+            if written is not None or results["comment_check_unavailable"] > 0:
+                return written
+            # 書いたセリフが使えなかったときは、テンプレートから選ぶ（下の流れ）
 
         comment = self.content_generator.generate_quote_comment(
             tweet.text, posted_at, from_photo, exclude_meat=exclude_meat, meal=meal, light=light
@@ -724,10 +738,24 @@ class AutoQuoteRetweeter:
                 return comment
         return None
 
+    def _should_write_instead_of_generic(self, score_info: Dict[str, Any]) -> bool:
+        """料理の写真がある肉の話題で、汎用の文言の代わりにセリフを書かせるか
+
+        汎用の文言は11種類しかなく、専用コメントのない肉料理（豚丼・もつ鍋など）が続くと同じ返事に偏る。
+        「肉ね！」だけの短い返しもキャラクターの味なので、一部は汎用の文言のまま残す。
+        """
+        if self.persona is None or not score_info["is_meat_topic"]:
+            return False
+        if self.content_generator.has_unused_dedicated_comment(score_info["matched_keywords"]):
+            return False
+        return random.random() < WRITE_INSTEAD_OF_GENERIC_CHANCE
+
     def _written_comment(
         self, tweet: Any, photo_urls: List[str], score_info: Dict[str, Any], results: Dict[str, Any]
     ) -> Optional[str]:
-        """料理の写真がない投稿に、投稿に合わせたセリフを書かせて返す。使えるものが書けなければ None
+        """投稿に合わせたセリフを書かせて返す。使えるものが書けなければ None
+
+        料理の写真がない投稿と、料理の写真があっても汎用の文言しか選べない肉の話題の投稿で使う。
 
         書いたセリフは、形（1行・短い・絵文字やURLなし）とNGワード、投稿との照合、Jev の投稿直前チェック
         （ペルソナとの一致を含む）を通ったときだけ使う。書き直しはしない。Claude に書かせられなかったとき・
