@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from typing import Any, Dict
+from typing import Any, Dict, cast
 from unittest import TestCase, mock
 
 from nikune.auto_quote_retweeter import AutoQuoteRetweeter
@@ -298,6 +298,30 @@ def _run_live(
     return retweeter, results, post
 
 
+class MyUserIdTests(TestCase):
+    """自分のユーザーIDはアクセストークンから取り出し、課金される get_me() は呼ばないことの確認"""
+
+    def _retweeter_with_client(self, access_token: Any) -> tuple[AutoQuoteRetweeter, mock.MagicMock]:
+        retweeter = _make_retweeter()
+        client = mock.MagicMock()
+        client.access_token = access_token
+        client.get_me.return_value = SimpleNamespace(data=SimpleNamespace(id=999))
+        cast(Any, retweeter.twitter_client).client = client
+        return retweeter, client
+
+    def test_user_id_comes_from_access_token(self) -> None:
+        retweeter, client = self._retweeter_with_client("123456789-abcDEF123")
+
+        self.assertEqual(retweeter._cache_my_user_id(), "123456789")
+        client.get_me.assert_not_called()
+
+    def test_falls_back_to_get_me_for_unexpected_token(self) -> None:
+        retweeter, client = self._retweeter_with_client("not-a-user-id")
+
+        self.assertEqual(retweeter._cache_my_user_id(), "999")
+        client.get_me.assert_called_once()
+
+
 class CrossRunRateLimitTests(TestCase):
     """cronで毎回別プロセスとして起動しても、上限を超えて・同じツイートを引用しないことの確認
     （2026-09-27 12:30、HIGH優先度の候補が続いて1回の実行で3件投稿した不具合の回帰テスト）"""
@@ -314,6 +338,8 @@ class CrossRunRateLimitTests(TestCase):
         self.assertEqual(db.record_quote.call_args.args[:2], ("t1", "q1"))
         # 次から同じセリフを避けられるよう、投稿したままの文を残す
         self.assertEqual(db.record_quote.call_args.args[5], post.call_args.args[2])
+        # 同じ相手の判定をIDに移せるよう、投稿者のIDも残す
+        self.assertEqual(db.record_quote.call_args.kwargs["author_id"], "u")
 
     def test_tweet_quoted_in_previous_run_is_skipped(self) -> None:
         db = _make_db_mock()

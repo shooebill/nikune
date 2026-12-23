@@ -159,6 +159,17 @@ class QuoteHistoryTests(TestCase):
 
         self.assertEqual(db.get_quoted_authors_since(now - timedelta(days=3)), {"syokojiro"})
 
+    def test_record_quote_keeps_author_id(self) -> None:
+        # 同じ相手の判定をアカウント名からIDに移すため、投稿者のIDも残す
+        from datetime import datetime
+
+        db = _make_db_manager_without_connections()
+        db.record_quote("1", "a", 2, datetime(2026, 12, 23), "u", "🐻 セリフ", author_id=12345)
+        db.record_quote("2", "b", 2, datetime(2026, 12, 23))  # IDを記録する前の引用
+
+        rows = db.sqlite_conn.execute("SELECT source_tweet_id, author_id FROM quote_history ORDER BY 1").fetchall()
+        self.assertEqual([tuple(row) for row in rows], [("1", "12345"), ("2", None)])
+
     def test_recent_quote_comments_are_returned_newest_first(self) -> None:
         from datetime import datetime
 
@@ -187,11 +198,13 @@ class QuoteHistoryTests(TestCase):
             conn.close()
 
             db = _make_db_manager_without_connections(path)
-            db.record_quote("222", "998", 2, datetime(2026, 10, 23, 12, 30), "someone")
+            db.record_quote("222", "998", 2, datetime(2026, 10, 23, 12, 30), "someone", author_id="42")
 
             self.assertTrue(db.has_quoted("111"))
             self.assertEqual(db.get_quoted_authors_since(datetime(2026, 10, 1)), {"someone"})
             self.assertEqual(db.get_recent_quote_comments(10), [])
+            author_ids = db.sqlite_conn.execute("SELECT author_id FROM quote_history ORDER BY 1").fetchall()
+            self.assertEqual([row[0] for row in author_ids], [None, "42"])
             db.sqlite_conn.close()
 
     def test_clear_all_templates_keeps_quote_history(self) -> None:

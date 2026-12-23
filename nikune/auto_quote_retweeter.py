@@ -128,6 +128,16 @@ class AutoQuoteRetweeter:
                 logger.warning("⚠️ Twitter client not available for user ID caching")
                 return None
 
+            # OAuth 1.0a のアクセストークンは「ユーザーID-ランダムな文字列」の形なので、そこから取り出す
+            # （get_me() は User の読み取りとして課金されるため。tweepy も同じ方法で自分のIDを出している）
+            access_token = getattr(self.twitter_client.client, "access_token", None)
+            if isinstance(access_token, str):
+                token_user_id = access_token.partition("-")[0]
+                if token_user_id.isdigit():
+                    logger.info(f"📋 Cached user ID: {token_user_id} (from access token)")
+                    return token_user_id
+
+            # アクセストークンの形が想定と違うときだけ get_me() で聞く
             # Rate Limit対策: get_me()が失敗してもシステムは動作するよう設計
             me = self.twitter_client.client.get_me()
             if me and me.data:
@@ -429,6 +439,7 @@ class AutoQuoteRetweeter:
                                     self.last_quote_time,
                                     author_username,
                                     comment,
+                                    author_id=getattr(tweet, "author_id", None),
                                 )
                                 if author_username:
                                     recent_authors.add(author_username.lower())
