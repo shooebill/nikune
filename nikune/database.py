@@ -10,7 +10,7 @@ import random
 import sqlite3
 from datetime import datetime
 from difflib import SequenceMatcher
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import redis
 
@@ -160,6 +160,9 @@ class DatabaseManager:
         # 付けたセリフの列（最近使ったセリフを避けて選ぶために使う）
         if "comment" not in quote_columns:
             cursor.execute("ALTER TABLE quote_history ADD COLUMN comment TEXT")
+        # 引用先の投稿者のIDの列。アカウント名はXの読み取りで別に課金されるため、同じ相手の判定をIDに移すときに使う
+        if "author_id" not in quote_columns:
+            cursor.execute("ALTER TABLE quote_history ADD COLUMN author_id TEXT")
 
         # 独り言ツイートの履歴テーブル（最近使ったセリフを避けて選ぶために使う。--setup-db でも消さない。
         # テンプレートを入れ直すとIDが変わるので、セリフの本文も持っておく）
@@ -299,6 +302,7 @@ class DatabaseManager:
         quoted_at: datetime,
         author_username: Optional[str] = None,
         comment: Optional[str] = None,
+        author_id: Optional[Union[str, int]] = None,
     ) -> None:
         """
         引用RTした記録を保存する
@@ -310,13 +314,14 @@ class DatabaseManager:
             quoted_at: 投稿時刻（ローカル時刻）
             author_username: 引用元ツイートの投稿者のアカウント名（@なし）
             comment: 付けたセリフ（🐻署名や時間帯の一言も含む、投稿したままの文）
+            author_id: 引用元ツイートの投稿者のユーザーID
         """
         cursor = self.sqlite_conn.cursor()
         cursor.execute(
             """
             INSERT OR REPLACE INTO quote_history
-                (source_tweet_id, quote_tweet_id, priority_score, quoted_at, author_username, comment)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (source_tweet_id, quote_tweet_id, priority_score, quoted_at, author_username, comment, author_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 str(source_tweet_id),
@@ -325,6 +330,7 @@ class DatabaseManager:
                 quoted_at.isoformat(),
                 author_username,
                 comment,
+                str(author_id) if author_id is not None else None,
             ),
         )
         self.sqlite_conn.commit()
