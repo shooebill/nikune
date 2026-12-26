@@ -153,7 +153,8 @@ class DatabaseManager:
         """
         )
 
-        # 引用先のアカウント名の列（同じ相手を続けて引用しないために使う）。以前に作ったDBにはないので、なければ足す
+        # 引用先のアカウント名の列（2026-12-27より前の引用にだけ入っている。今は記録も判定もユーザーIDで行う）。
+        # 以前に作ったDBにはないので、なければ足す
         quote_columns = {row["name"] for row in cursor.execute("PRAGMA table_info(quote_history)")}
         if "author_username" not in quote_columns:
             cursor.execute("ALTER TABLE quote_history ADD COLUMN author_username TEXT")
@@ -300,7 +301,6 @@ class DatabaseManager:
         quote_tweet_id: str,
         priority_score: int,
         quoted_at: datetime,
-        author_username: Optional[str] = None,
         comment: Optional[str] = None,
         author_id: Optional[Union[str, int]] = None,
     ) -> None:
@@ -312,7 +312,6 @@ class DatabaseManager:
             quote_tweet_id: 投稿した引用RTのID
             priority_score: 引用元ツイートの優先度スコア
             quoted_at: 投稿時刻（ローカル時刻）
-            author_username: 引用元ツイートの投稿者のアカウント名（@なし）
             comment: 付けたセリフ（🐻署名や時間帯の一言も含む、投稿したままの文）
             author_id: 引用元ツイートの投稿者のユーザーID
         """
@@ -320,15 +319,14 @@ class DatabaseManager:
         cursor.execute(
             """
             INSERT OR REPLACE INTO quote_history
-                (source_tweet_id, quote_tweet_id, priority_score, quoted_at, author_username, comment, author_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (source_tweet_id, quote_tweet_id, priority_score, quoted_at, comment, author_id)
+            VALUES (?, ?, ?, ?, ?, ?)
         """,
             (
                 str(source_tweet_id),
                 str(quote_tweet_id),
                 priority_score,
                 quoted_at.isoformat(),
-                author_username,
                 comment,
                 str(author_id) if author_id is not None else None,
             ),
@@ -360,17 +358,16 @@ class DatabaseManager:
 
     def get_quoted_authors_since(self, since: datetime) -> set[str]:
         """
-        指定時刻以降に引用したアカウント名を、小文字にそろえて返す
+        指定時刻以降に引用した相手のユーザーIDを返す
 
-        アカウント名は大文字・小文字を区別しないため、比べる側も小文字にして使う。
-        アカウント名を記録する前の引用（author_username が空のもの）は含まれない。
+        ユーザーIDを記録する前の引用（author_id が空のもの）は含まれない。
         """
         cursor = self.sqlite_conn.cursor()
         cursor.execute(
-            "SELECT DISTINCT author_username FROM quote_history WHERE quoted_at > ? AND author_username IS NOT NULL",
+            "SELECT DISTINCT author_id FROM quote_history WHERE quoted_at > ? AND author_id IS NOT NULL",
             (since.isoformat(),),
         )
-        return {str(row["author_username"]).lower() for row in cursor.fetchall()}
+        return {str(row["author_id"]) for row in cursor.fetchall()}
 
     def get_recent_quote_comments(self, limit: int) -> List[str]:
         """最近の引用RTに付けたセリフを新しい順に返す（セリフを記録する前の引用は含まれない）"""

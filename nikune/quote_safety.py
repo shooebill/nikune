@@ -154,12 +154,11 @@ class QuoteSafetyVerdict:
         return self.decision in ("quote", "disabled")
 
 
-def build_quote_candidate_state(tweet_text: str, author_username: Optional[str]) -> JSONContent:
+def build_quote_candidate_state(tweet_text: str) -> JSONContent:
     """Jev に渡す State（判断に必要な最小限の文脈だけ）"""
     return {
         "quoting_account": QUOTING_ACCOUNT_DESCRIPTION,
         "candidate_post": {
-            "author": f"@{author_username}" if author_username else "unknown",
             "text": tweet_text,
         },
     }
@@ -184,12 +183,10 @@ def decide(nouls: Dict[str, float]) -> List[str]:
     return reasons
 
 
-def evaluate_quote_candidate(
-    checker: JevChecker, tweet_id: str, tweet_text: str, author_username: Optional[str]
-) -> QuoteSafetyVerdict:
+def evaluate_quote_candidate(checker: JevChecker, tweet_id: str, tweet_text: str) -> QuoteSafetyVerdict:
     """引用RT候補を Jev で判定し、1行のログを残して結果を返す。例外は投げない"""
     try:
-        result = checker.ask(build_quote_candidate_state(tweet_text, author_username), QUOTE_SAFETY_QUESTIONS)
+        result = checker.ask(build_quote_candidate_state(tweet_text), QUOTE_SAFETY_QUESTIONS)
         if result.status == "disabled":
             verdict = QuoteSafetyVerdict(decision="disabled")
         elif not result.ok:

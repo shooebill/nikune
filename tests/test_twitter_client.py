@@ -98,7 +98,6 @@ class WrapTweetsPhotoUrlTests(TestCase):
                 SimpleNamespace(id=2, text="写真なし", author_id=10, attachments=None),
             ],
             includes={
-                "users": [SimpleNamespace(id=10, username="someone")],
                 "media": [
                     SimpleNamespace(media_key="p1", type="photo", url="https://example.com/p1.jpg"),
                     SimpleNamespace(
@@ -108,8 +107,32 @@ class WrapTweetsPhotoUrlTests(TestCase):
             },
         )
 
-        with_photo, without_photo = TwitterClient._wrap_tweets_with_author_username(response)
+        with_photo, without_photo = TwitterClient._wrap_tweets(response)
 
         self.assertEqual(with_photo.photo_urls, ["https://example.com/p1.jpg", "https://example.com/v1.jpg"])
-        self.assertEqual(with_photo.author_username, "someone")
+        self.assertEqual(with_photo.author_id, 10)
         self.assertEqual(without_photo.photo_urls, [])
+
+
+class NoUserReadTests(TestCase):
+    """User の読み取り（投稿者ごとに課金される）を起こさずに候補を取り、引用することの確認"""
+
+    def test_timeline_and_search_do_not_expand_authors(self) -> None:
+        client, mock_client = _make_live_client_with_mock_api()
+        mock_client.get_home_timeline.return_value = SimpleNamespace(data=None)
+        mock_client.search_recent_tweets.return_value = SimpleNamespace(data=None)
+
+        client.get_home_timeline()
+        client.search_recent_food_tweets("肉")
+
+        for call in (mock_client.get_home_timeline.call_args, mock_client.search_recent_tweets.call_args):
+            self.assertEqual(call.kwargs["expansions"], ["attachments.media_keys"])
+            self.assertNotIn("user_fields", call.kwargs)
+            self.assertIn("author_id", call.kwargs["tweet_fields"])
+
+    def test_quote_url_does_not_need_the_account_name(self) -> None:
+        client, mock_client = _make_live_client_with_mock_api()
+
+        client.pseudo_quote_tweet("123", "🐻 テスト")
+
+        self.assertEqual(mock_client.create_tweet.call_args.kwargs["text"], "🐻 テスト https://x.com/i/status/123")

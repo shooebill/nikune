@@ -153,18 +153,18 @@ class QuoteHistoryTests(TestCase):
 
         db = _make_db_manager_without_connections()
         now = datetime(2026, 10, 22, 18, 30)
-        db.record_quote("111", "999", 2, now - timedelta(days=4), "OldFriend")
-        db.record_quote("222", "998", 2, now - timedelta(days=1), "SyokoJiro")
-        db.record_quote("333", "997", 2, now - timedelta(hours=1))  # アカウント名を記録する前の引用
+        db.record_quote("111", "999", 2, now - timedelta(days=4), author_id=1)
+        db.record_quote("222", "998", 2, now - timedelta(days=1), author_id=2)
+        db.record_quote("333", "997", 2, now - timedelta(hours=1))  # ユーザーIDを記録する前の引用
 
-        self.assertEqual(db.get_quoted_authors_since(now - timedelta(days=3)), {"syokojiro"})
+        self.assertEqual(db.get_quoted_authors_since(now - timedelta(days=3)), {"2"})
 
     def test_record_quote_keeps_author_id(self) -> None:
-        # 同じ相手の判定をアカウント名からIDに移すため、投稿者のIDも残す
+        # 同じ相手を続けて引用しないための判定に使う
         from datetime import datetime
 
         db = _make_db_manager_without_connections()
-        db.record_quote("1", "a", 2, datetime(2026, 12, 23), "u", "🐻 セリフ", author_id=12345)
+        db.record_quote("1", "a", 2, datetime(2026, 12, 23), "🐻 セリフ", author_id=12345)
         db.record_quote("2", "b", 2, datetime(2026, 12, 23))  # IDを記録する前の引用
 
         rows = db.sqlite_conn.execute("SELECT source_tweet_id, author_id FROM quote_history ORDER BY 1").fetchall()
@@ -174,8 +174,8 @@ class QuoteHistoryTests(TestCase):
         from datetime import datetime
 
         db = _make_db_manager_without_connections()
-        db.record_quote("1", "a", 2, datetime(2026, 12, 1), "u", "🐻 古い")
-        db.record_quote("2", "b", 2, datetime(2026, 12, 3), "u", "🐻 新しい")
+        db.record_quote("1", "a", 2, datetime(2026, 12, 1), "🐻 古い")
+        db.record_quote("2", "b", 2, datetime(2026, 12, 3), "🐻 新しい")
         db.record_quote("3", "c", 2, datetime(2026, 12, 4))  # セリフを記録する前の引用
 
         self.assertEqual(db.get_recent_quote_comments(10), ["🐻 新しい", "🐻 古い"])
@@ -198,10 +198,10 @@ class QuoteHistoryTests(TestCase):
             conn.close()
 
             db = _make_db_manager_without_connections(path)
-            db.record_quote("222", "998", 2, datetime(2026, 10, 23, 12, 30), "someone", author_id="42")
+            db.record_quote("222", "998", 2, datetime(2026, 10, 23, 12, 30), author_id="42")
 
             self.assertTrue(db.has_quoted("111"))
-            self.assertEqual(db.get_quoted_authors_since(datetime(2026, 10, 1)), {"someone"})
+            self.assertEqual(db.get_quoted_authors_since(datetime(2026, 10, 1)), {"42"})
             self.assertEqual(db.get_recent_quote_comments(10), [])
             author_ids = db.sqlite_conn.execute("SELECT author_id FROM quote_history ORDER BY 1").fetchall()
             self.assertEqual([row[0] for row in author_ids], [None, "42"])
