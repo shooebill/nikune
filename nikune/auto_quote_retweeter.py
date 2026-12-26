@@ -773,7 +773,11 @@ class AutoQuoteRetweeter:
         照合できなかったときは results["comment_check_unavailable"] を増やす（その回は引用しない）。
         """
         written = self.photo_checker.write_comment(
-            tweet.text, self.persona or [], self.content_generator.quote_comment_examples(), photo_urls
+            tweet.text,
+            self.persona or [],
+            self.content_generator.quote_comment_examples(),
+            photo_urls,
+            recent_comments=self.content_generator.recent_quote_lines(),
         )
         if written is None:
             results["comment_check_unavailable"] += 1

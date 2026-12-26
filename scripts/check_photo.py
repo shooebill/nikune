@@ -19,6 +19,9 @@ Xへの投稿・読み取りは行わない（Claude への問い合わせの費
     $ uv run python scripts/check_photo.py --text '投稿の本文' --write --times 3
     $ uv run python scripts/check_photo.py https://example.com/photo.jpg --text '投稿の本文' --write --model claude-opus-5-5
 
+    # 最近付けたセリフを --recent で渡すと（新しい順に複数指定できる）、同じ言い回しを避けるかを試せる
+    $ uv run python scripts/check_photo.py --text '投稿の本文' --write --recent '1つ前のセリフ' --recent '2つ前のセリフ'
+
 書かせるには本番ペルソナ data/persona.tsv（gitignore 対象）が必要。Jev の投稿直前チェックは行わない。
 """
 
@@ -42,6 +45,9 @@ def main() -> int:
     parser.add_argument("--write", action="store_true", help="投稿に合わせたセリフを書かせる")
     parser.add_argument("--model", help="セリフを書かせるモデル（既定は QUOTE_COMMENT_MODEL）")
     parser.add_argument("--times", type=int, default=1, help="書かせる本数（--write のとき）")
+    parser.add_argument(
+        "--recent", action="append", default=[], help="最近付けたセリフ（--write のとき。複数指定できる）"
+    )
     args = parser.parse_args()
     if not args.image_urls and not args.comment and not args.write:
         parser.error("画像URL・--comment・--write のどれかを指定してください")
@@ -99,7 +105,9 @@ def write(checker: PhotoChecker, args: argparse.Namespace) -> int:
     is_meat_topic = generator.get_food_keyword_score(args.text)["is_meat_topic"]
     print(f"書かせるモデル: {checker.writer_model}")
     for i in range(args.times):
-        written = checker.write_comment(args.text, persona, generator.quote_comment_examples(), args.image_urls)
+        written = checker.write_comment(
+            args.text, persona, generator.quote_comment_examples(), args.image_urls, recent_comments=args.recent
+        )
         if written is None:
             print("書けませんでした（上の警告ログを確認してください）")
             return 1

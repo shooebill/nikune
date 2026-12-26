@@ -806,6 +806,7 @@ class WrittenCommentTests(TestCase):
         retweeter.dry_run = False
         retweeter.persona = [{"content": "テスト用のペルソナ"}] if has_persona else None
         retweeter.content_generator._specific_keyword_comments = [("寿司", [self.DEDICATED])]
+        retweeter.db_manager.get_recent_quote_comments.return_value = ["🐻 最近のセリフ！ 🥩"]  # type: ignore[attr-defined]
         with (
             mock.patch.object(retweeter, "_fetch_timeline_with_retry", return_value=timeline),
             mock.patch.object(retweeter, "_fetch_search_candidates", return_value=[]),
@@ -828,6 +829,7 @@ class WrittenCommentTests(TestCase):
         self.assertEqual(persona, [{"content": "テスト用のペルソナ"}])
         self.assertIn(self.DEDICATED, examples)
         self.assertEqual(photo_urls, [])
+        self.assertEqual(photo_checker.write_comment.call_args.kwargs["recent_comments"], ["最近のセリフ！"])
         self.assertTrue(photo_checker.comment_fits.call_args.args[0].startswith(f"🐻 {self.WRITTEN}"))
         self.assertEqual(results["written_comments"], 1)
 
