@@ -232,6 +232,22 @@ class WriteCommentTests(TestCase):
         self.assertEqual(kwargs["model"], "writer-model")
         self.assertEqual(kwargs["output_config"], {"effort": "medium"})
 
+    def test_recent_comments_are_sent_to_avoid_repeating_them(self) -> None:
+        client = mock.MagicMock()
+        client.messages.parse.return_value = _response(_WrittenAnswer(text="書いたセリフ"))
+        writer = self._writer(client)
+
+        writer.write_comment(
+            "焼肉たべたい", PERSONA, ["例のセリフ"], recent_comments=["最近のセリフ1", "最近のセリフ2"]
+        )
+        writer.write_comment("焼肉たべたい", PERSONA, ["例のセリフ"])
+
+        with_recent, without = [
+            call.kwargs["messages"][0]["content"][-1]["text"] for call in client.messages.parse.call_args_list
+        ]
+        self.assertIn("<recent>\n- 最近のセリフ1\n- 最近のセリフ2\n</recent>", with_recent)
+        self.assertIn("<recent>\n（なし）\n</recent>", without)
+
     def test_checks_still_use_the_judge_model(self) -> None:
         client = mock.MagicMock()
         client.messages.parse.return_value = _response(_CommentAnswer(fits=True, reason="ok"))

@@ -501,6 +501,16 @@ class WrittenQuoteCommentTests(TestCase):
         self.assertTrue(decorated.startswith("🐻 セリフ "))
         self.assertIn(decorated[-1], MEAT_EMOJI)
 
+    def test_recent_lines_are_returned_without_emoji(self) -> None:
+        self.generator.db_manager.get_recent_quote_comments.return_value = [  # type: ignore[attr-defined]
+            "🐻 セリフA！ 🥩",
+            "🐻 セリフB！ 🍖",
+            "🐻",
+            "🐻 セリフC！",
+        ]
+
+        self.assertEqual(self.generator.recent_quote_lines(), ["セリフA！", "セリフB！", "セリフC！"])
+
     def test_examples_are_unique_and_capped(self) -> None:
         self.generator._specific_keyword_comments = [("寿司", [f"例{i}" for i in range(20)])]
 

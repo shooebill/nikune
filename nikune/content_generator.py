@@ -14,7 +14,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from config.settings import BOT_NAME, NG_KEYWORDS, TIME_SETTINGS
 
 from .database import DatabaseManager
-from .emoji_rules import SIGNATURE_EMOJI, extract_emojis, find_emoji_rule_violations
+from .emoji_rules import MEAT_EMOJIS, SIGNATURE_EMOJI, extract_emojis, find_emoji_rule_violations
 from .photo_checker import LIGHT_DAY, LIGHT_NIGHT, MEAL_DINNER, MEAL_LUNCH, MEAL_MORNING
 from .twitter_client import _safe_text_length
 
@@ -1093,6 +1093,16 @@ class ContentGenerator:
         if len(unique) <= self.MAX_QUOTE_COMMENT_EXAMPLES:
             return unique
         return random.sample(unique, self.MAX_QUOTE_COMMENT_EXAMPLES)
+
+    def recent_quote_lines(self) -> List[str]:
+        """直近の引用RTで付けたセリフを、絵文字を外して新しい順に返す（書かせるときに重なりを避けさせるため）"""
+        lines = []
+        for comment in self.db_manager.get_recent_quote_comments(self.RECENT_QUOTE_COMMENTS_TO_AVOID):
+            for emoji in (SIGNATURE_EMOJI, *MEAT_EMOJIS):
+                comment = comment.replace(emoji, "")
+            if comment.strip():
+                lines.append(comment.strip())
+        return lines
 
     def written_quote_comment_problem(self, text: str) -> Optional[str]:
         """書かせたセリフに使えない理由があれば返す（使えるなら None）
