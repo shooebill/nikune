@@ -90,8 +90,8 @@ def _truncate_text_preserving_trailing_url(text: str, max_length: int) -> str:
 
     pseudo_quote_tweet()のコメント文字数バジェット（MAX_QUOTE_COMMENT_LENGTH）は
     Twitterのt.co短縮後のURL長（約23文字）を前提にしているが、post_tweet()側の
-    文字数チェックは短縮前の生のURL（x.com/{username}/status/{tweet_id}、
-    40〜60文字程度）を含めた全体の長さで行われる。そのため「コメント＋URL」の
+    文字数チェックは短縮前の生のURL（x.com/i/status/{tweet_id}、
+    40文字程度）を含めた全体の長さで行われる。そのため「コメント＋URL」の
     合計が280文字を超えるケースがあり、単純に末尾を切り詰めるとURL自体が
     途中で切れて壊れたリンクになってしまう。これを防ぐため、末尾にURLがある
     場合はURLを保護し、それより前の本文側だけを切り詰める。
@@ -301,7 +301,7 @@ class TwitterClient:
             logger.error(f"❌ Failed to like tweet: {e}")
             return False
 
-    def pseudo_quote_tweet(self, tweet_id: str, author_username: Optional[str], comment: str) -> Optional[str]:
+    def pseudo_quote_tweet(self, tweet_id: str, comment: str) -> Optional[str]:
         """
         コメント＋対象ツイートURLを本文に含めて投稿する（疑似引用リツイート）
 
@@ -312,20 +312,19 @@ class TwitterClient:
         展開し、見た目上ネイティブ引用ポストとほぼ同等の表示になる（同日、Web投稿・API投稿
         の両方で実機確認済み）ため、この方式を用いる。
 
+        URLは投稿者のアカウント名を使わない https://x.com/i/status/{tweet_id} の形にする。アカウント名を
+        取ると、投稿とは別に User の読み取りとして課金されるため（この形でも引用カードになることは、
+        2026-12-23にWebからの投稿で確認済み）。
+
         Args:
             tweet_id: 引用対象のツイートID
-            author_username: 引用対象ツイートの投稿者スクリーンネーム（URL組み立てに必須）
             comment: nikuneのコメント文言
 
         Returns:
             投稿されたツイートのID（失敗時はNone）
         """
-        if not author_username:
-            logger.error("❌ Cannot build pseudo quote tweet: author_username is missing")
-            return None
-
         comment = _truncate_comment(comment, MAX_QUOTE_COMMENT_LENGTH)
-        url = f"https://x.com/{author_username}/status/{tweet_id}"
+        url = f"https://x.com/i/status/{tweet_id}"
         text = f"{comment} {url}"
 
         posted_id = self.post_tweet(text)
@@ -334,18 +333,15 @@ class TwitterClient:
         return posted_id
 
     @staticmethod
-    def _wrap_tweets_with_author_username(tweets_response: Any) -> List[Any]:
+    def _wrap_tweets(tweets_response: Any) -> List[Any]:
         """
-        expansions=author_id,attachments.media_keys付きレスポンスから、author_usernameと
-        photo_urls（添付画像のURL。なければ空リスト）付きの軽量オブジェクトにラップして返す
+        expansions=attachments.media_keys付きレスポンスから、photo_urls（添付画像のURL。なければ空リスト）付きの軽量オブジェクトにラップして返す
 
         Note:
             tweepy.Tweetは__slots__を使用しており動的な属性追加ができないため、
             SimpleNamespaceに詰め替える。
         """
         includes = tweets_response.includes or {}
-        users = includes.get("users") or []
-        users_by_id = {user.id: user.username for user in users}
         # 写真はurl、動画・GIFはpreview_image_url（サムネイル）に画像のURLが入る
         image_url_by_media_key = {
             media.media_key: getattr(media, "url", None) or getattr(media, "preview_image_url", None)
@@ -361,7 +357,6 @@ class TwitterClient:
                 id=tweet.id,
                 text=tweet.text,
                 author_id=tweet.author_id,
-                author_username=users_by_id.get(tweet.author_id),
                 created_at=getattr(tweet, "created_at", None),
                 public_metrics=getattr(tweet, "public_metrics", None),
                 photo_urls=photo_urls(tweet),
@@ -380,17 +375,17 @@ class TwitterClient:
                 logger.error("❌ Twitter client not initialized")
                 return None
 
-            # タイムライン取得（引用URL組み立て用にauthor_usernameも取得）
+            # タイムライン取得。投稿者はtweet_fieldsのauthor_id（追加の課金なし）だけを使う。
+            # expansionsにauthor_idを入れると、投稿者ごとにUserの読み取りとして課金される
             tweets = self.client.get_home_timeline(
                 max_results=max_results,
                 tweet_fields=["created_at", "author_id", "text", "public_metrics", "attachments"],
-                expansions=["author_id", "attachments.media_keys"],
-                user_fields=["username"],
+                expansions=["attachments.media_keys"],
                 media_fields=["type", "url", "preview_image_url"],
             )
 
             if tweets.data:
-                wrapped = self._wrap_tweets_with_author_username(tweets)
+                wrapped = self._wrap_tweets(tweets)
                 logger.info(f"✅ Retrieved {len(wrapped)} tweets from timeline")
                 return wrapped
             else:
@@ -430,14 +425,13 @@ class TwitterClient:
                 query=query,
                 max_results=max_results,
                 tweet_fields=["created_at", "author_id", "text", "public_metrics", "attachments"],
-                expansions=["author_id", "attachments.media_keys"],
-                user_fields=["username"],
+                expansions=["attachments.media_keys"],
                 media_fields=["type", "url", "preview_image_url"],
                 user_auth=False,
             )
 
             if tweets.data:
-                wrapped = self._wrap_tweets_with_author_username(tweets)
+                wrapped = self._wrap_tweets(tweets)
                 logger.info(f"✅ Retrieved {len(wrapped)} tweets from search")
                 return wrapped
             else:

@@ -120,15 +120,9 @@ class PseudoQuoteTweetTests(TestCase):
 
     def test_pseudo_quote_tweet_dry_run_returns_mock_id(self) -> None:
         client = TwitterClient(dry_run=True)
-        result = client.pseudo_quote_tweet("123", "someuser", "肉ね！")
+        result = client.pseudo_quote_tweet("123", "肉ね！")
 
         self.assertEqual(result, "mock_tweet_id")
-
-    def test_pseudo_quote_tweet_without_author_username_fails_gracefully(self) -> None:
-        client = TwitterClient(dry_run=True)
-        result = client.pseudo_quote_tweet("123", None, "肉ね！")
-
-        self.assertIsNone(result)
 
 
 class FoodSearchQueryTests(TestCase):
@@ -168,7 +162,6 @@ FOOD_TWEET = SimpleNamespace(
     id="jev_candidate_1",
     text="テストの牛肉を食べた",
     author_id="jev_user_1",
-    author_username="jev_user_1",
     created_at="2026-09-23T09:00:00.000Z",
 )
 
@@ -281,7 +274,7 @@ class QuoteSafetyRuleTests(TestCase):
 
 
 def _food_tweet(tweet_id: str, text: str) -> SimpleNamespace:
-    return SimpleNamespace(id=tweet_id, text=text, author_id="u", author_username="u", created_at="")
+    return SimpleNamespace(id=tweet_id, text=text, author_id="u", created_at="")
 
 
 def _run_live(
@@ -337,8 +330,8 @@ class CrossRunRateLimitTests(TestCase):
         db.record_quote.assert_called_once()
         self.assertEqual(db.record_quote.call_args.args[:2], ("t1", "q1"))
         # 次から同じセリフを避けられるよう、投稿したままの文を残す
-        self.assertEqual(db.record_quote.call_args.args[5], post.call_args.args[2])
-        # 同じ相手の判定をIDに移せるよう、投稿者のIDも残す
+        self.assertEqual(db.record_quote.call_args.args[4], post.call_args.args[1])
+        # 同じ相手を続けて引用しないよう、投稿者のIDも残す
         self.assertEqual(db.record_quote.call_args.kwargs["author_id"], "u")
 
     def test_tweet_quoted_in_previous_run_is_skipped(self) -> None:
@@ -370,15 +363,15 @@ class SameAuthorCooldownTests(TestCase):
 
     def test_author_quoted_recently_is_skipped(self) -> None:
         db = _make_db_mock()
-        db.get_quoted_authors_since.return_value = {"meat_lover"}
+        db.get_quoted_authors_since.return_value = {"10"}
         tweets = [
-            SimpleNamespace(id="t1", text="焼肉たべた", author_id="a", author_username="Meat_Lover", created_at=""),
-            SimpleNamespace(id="t2", text="ステーキたべた", author_id="b", author_username="other", created_at=""),
+            SimpleNamespace(id="t1", text="焼肉たべた", author_id=10, created_at=""),
+            SimpleNamespace(id="t2", text="ステーキたべた", author_id=20, created_at=""),
         ]
 
         _, results, post = _run_live(db, tweets)
 
-        # アカウント名は大文字・小文字を区別せずに比べる
+        # APIのIDは数値、記録したIDは文字列なので、文字列にそろえて比べる
         self.assertEqual(results["skipped_recent_author"], 1)
         self.assertEqual(post.call_args.args[0], "t2")
 
@@ -403,14 +396,14 @@ class SameAuthorCooldownTests(TestCase):
             (datetime.now() - since).total_seconds(), retweeter.same_author_cooldown.total_seconds(), delta=60
         )
         self.assertEqual(retweeter.same_author_cooldown, timedelta(days=3))
-        self.assertEqual(db.record_quote.call_args.args[4], "u")
+        self.assertEqual(db.record_quote.call_args.kwargs["author_id"], "u")
 
     def test_same_author_is_not_quoted_twice_in_one_run(self) -> None:
         # HIGH優先度の候補は1回の実行で続けて引用しうる（9/27に同じ相手を同じ回で2件引用した）
         db = _make_db_mock()
         tweets = [
-            SimpleNamespace(id="t1", text="焼肉たべた", author_id="a", author_username="same", created_at=""),
-            SimpleNamespace(id="t2", text="ステーキたべた", author_id="a", author_username="same", created_at=""),
+            SimpleNamespace(id="t1", text="焼肉たべた", author_id="a", created_at=""),
+            SimpleNamespace(id="t2", text="ステーキたべた", author_id="a", created_at=""),
         ]
         retweeter = AutoQuoteRetweeter(db_manager=db, dry_run=True)
         retweeter.dry_run = False
@@ -432,7 +425,7 @@ def _tweet_posted(tweet_id: str, text: str, hours_ago: float) -> SimpleNamespace
     from datetime import datetime, timedelta, timezone
 
     posted_at = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
-    return SimpleNamespace(id=tweet_id, text=text, author_id="u", author_username="u", created_at=posted_at)
+    return SimpleNamespace(id=tweet_id, text=text, author_id="u", created_at=posted_at)
 
 
 class TweetAgeFilterTests(TestCase):
@@ -531,7 +524,7 @@ class MeatFirstSelectionTests(TestCase):
         results, post = self._run(retweeter, timeline, [])
 
         self.assertEqual(post.call_args.args[0], "sushi")
-        self.assertEqual(post.call_args.args[2].count("テスト用の専用コメント"), 1)
+        self.assertEqual(post.call_args.args[1].count("テスト用の専用コメント"), 1)
 
     def test_food_without_dedicated_comment_is_not_quoted(self) -> None:
         retweeter = self._retweeter_with_dedicated_comment("寿司")
@@ -553,9 +546,7 @@ class MeatFirstSelectionTests(TestCase):
 
 def _photo_tweet(tweet_id: str, text: str) -> SimpleNamespace:
     photo_url = f"https://example.com/{tweet_id}.jpg"
-    return SimpleNamespace(
-        id=tweet_id, text=text, author_id="u", author_username="u", created_at="", photo_urls=[photo_url]
-    )
+    return SimpleNamespace(id=tweet_id, text=text, author_id="u", created_at="", photo_urls=[photo_url])
 
 
 class PhotoCheckTests(TestCase):
@@ -597,7 +588,7 @@ class PhotoCheckTests(TestCase):
         _, post, _ = self._run(verdicts, [_photo_tweet("date_only", "2026年10月8日")])
 
         self.assertEqual(post.call_args.args[0], "date_only")
-        self.assertIn("テスト用の専用コメント", post.call_args.args[2])
+        self.assertIn("テスト用の専用コメント", post.call_args.args[1])
 
     def test_non_food_photo_does_not_make_a_tweet_quotable(self) -> None:
         verdicts = {"cat": PhotoVerdict(is_food=False, shows_meat=False, dishes=[])}
@@ -697,7 +688,7 @@ class CommentCheckTests(TestCase):
 
         results, post, photo_checker = self._run([True], [tweet])
 
-        self.assertIn(self.DEDICATED, post.call_args.args[2])
+        self.assertIn(self.DEDICATED, post.call_args.args[1])
         self.assertEqual(results["comment_checks"], 1)
         comment, text, photo_urls = photo_checker.comment_fits.call_args.args
         self.assertIn(self.DEDICATED, comment)
@@ -708,7 +699,7 @@ class CommentCheckTests(TestCase):
         results, post, _ = self._run([False, True], [_food_tweet("t1", "豚肉なのに焼き鳥と呼ぶ")])
 
         self.assertEqual(results["quote_posted"], 1)
-        self.assertNotIn(self.DEDICATED, post.call_args.args[2])
+        self.assertNotIn(self.DEDICATED, post.call_args.args[1])
         self.assertEqual(results["comment_checks"], 2)
 
     def test_tweet_is_skipped_when_no_comment_fits(self) -> None:
@@ -823,7 +814,7 @@ class WrittenCommentTests(TestCase):
     def test_post_without_a_photo_gets_a_written_comment(self) -> None:
         results, post, photo_checker = self._run([_food_tweet("t1", "焼肉を食べに行く予定")])
 
-        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
+        self.assertTrue(post.call_args.args[1].startswith(f"🐻 {self.WRITTEN}"))
         text, persona, examples, photo_urls = photo_checker.write_comment.call_args.args
         self.assertEqual(text, "焼肉を食べに行く予定")
         self.assertEqual(persona, [{"content": "テスト用のペルソナ"}])
@@ -836,15 +827,15 @@ class WrittenCommentTests(TestCase):
     def test_meat_topic_gets_a_meat_emoji_on_the_written_comment(self) -> None:
         _, post, _ = self._run([_food_tweet("t1", "厚切り牛タンを食べてみたい")])
 
-        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN} "))
-        self.assertIn(post.call_args.args[2][-1], {"🥩", "🍖"})
+        self.assertTrue(post.call_args.args[1].startswith(f"🐻 {self.WRITTEN} "))
+        self.assertIn(post.call_args.args[1][-1], {"🥩", "🍖"})
 
     def test_post_with_a_food_photo_uses_the_template(self) -> None:
         verdicts = {"t1": PhotoVerdict(is_food=True, shows_meat=False, dishes=["寿司"])}
 
         _, post, photo_checker = self._run([_photo_tweet("t1", "寿司")], verdicts)
 
-        self.assertIn(self.DEDICATED, post.call_args.args[2])
+        self.assertIn(self.DEDICATED, post.call_args.args[1])
         photo_checker.write_comment.assert_not_called()
 
     def test_post_with_a_non_food_photo_gets_a_written_comment_with_the_photo(self) -> None:
@@ -852,7 +843,7 @@ class WrittenCommentTests(TestCase):
 
         _, post, photo_checker = self._run([_photo_tweet("gate", "今年最後の福岡。焼肉3軒を訪問予定")], verdicts)
 
-        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
+        self.assertTrue(post.call_args.args[1].startswith(f"🐻 {self.WRITTEN}"))
         self.assertEqual(photo_checker.write_comment.call_args.args[3], ["https://example.com/gate.jpg"])
 
     def test_non_meat_post_without_a_food_photo_is_not_quoted(self) -> None:
@@ -872,7 +863,7 @@ class WrittenCommentTests(TestCase):
         _, post, photo_checker = self._run([_food_tweet("t1", "焼肉たべた")], has_persona=False)
 
         post.assert_called_once()
-        self.assertNotIn(self.WRITTEN, post.call_args.args[2])
+        self.assertNotIn(self.WRITTEN, post.call_args.args[1])
         photo_checker.write_comment.assert_not_called()
 
     def test_persona_is_not_loaded_when_the_file_is_missing(self) -> None:
@@ -914,7 +905,7 @@ class WrittenCommentTests(TestCase):
     def test_written_comment_is_used_without_a_jev_key(self) -> None:
         _, post, _ = self._run([_food_tweet("t1", "焼肉を食べに行く予定")], safety="disabled")
 
-        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
+        self.assertTrue(post.call_args.args[1].startswith(f"🐻 {self.WRITTEN}"))
 
 
 class WriteInsteadOfGenericTests(WrittenCommentTests):
@@ -926,7 +917,7 @@ class WriteInsteadOfGenericTests(WrittenCommentTests):
     def test_meat_post_with_a_food_photo_and_no_dedicated_comment_gets_a_written_comment(self) -> None:
         results, post, photo_checker = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO)
 
-        self.assertTrue(post.call_args.args[2].startswith(f"🐻 {self.WRITTEN}"))
+        self.assertTrue(post.call_args.args[1].startswith(f"🐻 {self.WRITTEN}"))
         self.assertEqual(photo_checker.write_comment.call_args.args[3], ["https://example.com/t1.jpg"])
         self.assertEqual(results["written_comments"], 1)
 
@@ -934,7 +925,7 @@ class WriteInsteadOfGenericTests(WrittenCommentTests):
         _, post, photo_checker = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO, roll=0.9)
 
         post.assert_called_once()
-        self.assertNotIn(self.WRITTEN, post.call_args.args[2])
+        self.assertNotIn(self.WRITTEN, post.call_args.args[1])
         photo_checker.write_comment.assert_not_called()
 
     def test_unused_dedicated_comment_is_used_without_writing(self) -> None:
@@ -942,14 +933,14 @@ class WriteInsteadOfGenericTests(WrittenCommentTests):
 
         _, post, photo_checker = self._run([_photo_tweet("t1", "寿司")], verdicts)
 
-        self.assertIn(self.DEDICATED, post.call_args.args[2])
+        self.assertIn(self.DEDICATED, post.call_args.args[1])
         photo_checker.write_comment.assert_not_called()
 
     def test_template_is_used_when_the_written_comment_is_unusable(self) -> None:
         results, post, _ = self._run([_photo_tweet("t1", "今日の晩飯")], self.MEAT_PHOTO, fits_sequence=[False, True])
 
         post.assert_called_once()
-        self.assertNotIn(self.WRITTEN, post.call_args.args[2])
+        self.assertNotIn(self.WRITTEN, post.call_args.args[1])
         self.assertEqual(results["written_comment_rejected"], 1)
 
     def test_nothing_is_quoted_when_writing_is_unavailable_for_a_food_photo(self) -> None:
@@ -1056,7 +1047,7 @@ class MeatFocusTests(_MeatFocusRunner, TestCase):
             {"t1": 0.1}, [_photo_tweet("t1", "焼肉のタレで作ったラーメン")], verdicts, dedicated=dedicated
         )
 
-        comment = post.call_args.args[2]
+        comment = post.call_args.args[1]
         self.assertIn("ラーメンのセリフ", comment)
         self.assertNotIn("焼肉のセリフ", comment)
         self.assertNotIn("🥩", comment)
@@ -1099,7 +1090,7 @@ class SearchCandidateTests(_MeatFocusRunner, TestCase):
 
     def _search_tweet(self, tweet_id: str, text: str, photo: bool = True) -> SimpleNamespace:
         tweet = _photo_tweet(tweet_id, text) if photo else _food_tweet(tweet_id, text)
-        tweet.author_username = f"stranger_{tweet_id}"
+        tweet.author_id = f"stranger_{tweet_id}"
         return tweet
 
     def test_timeline_dedicated_comment_food_comes_before_search_meat(self) -> None:

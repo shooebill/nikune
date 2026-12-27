@@ -372,10 +372,8 @@ class AutoQuoteRetweeter:
                             logger.info(f"⏰ High priority rate limit reached, skipping tweet (Score: {score})")
                             continue
 
-                        author_username = getattr(tweet, "author_username", None)
-
                         # Jev による安全判定（キーワード一致を通過した候補にだけ問い合わせる二次フィルタ）
-                        verdict = evaluate_quote_candidate(self.jev_checker, tweet.id, tweet.text, author_username)
+                        verdict = evaluate_quote_candidate(self.jev_checker, tweet.id, tweet.text)
                         if verdict.decision == "unavailable":
                             # 判定できない候補は引用しない。一時的な障害で候補を失わないよう処理済みにはしない
                             results["jev_unavailable"] += 1
@@ -416,12 +414,12 @@ class AutoQuoteRetweeter:
                             continue
 
                         if self.dry_run:
-                            pseudo_url = f"https://x.com/{author_username or 'unknown'}/status/{tweet.id}"
+                            pseudo_url = f"https://x.com/i/status/{tweet.id}"
                             logger.info(f"🔄 [DRY RUN] Would post pseudo quote tweet: {comment} {pseudo_url}")
                         else:
                             # 疑似引用リツイート実行（quote_tweet_idはセルフサーブAPIで403のため、
                             # コメント+対象ツイートURL方式を使用。詳細はTwitterClient.pseudo_quote_tweet参照）
-                            quote_id = self.twitter_client.pseudo_quote_tweet(tweet.id, author_username, comment)
+                            quote_id = self.twitter_client.pseudo_quote_tweet(tweet.id, comment)
                             if quote_id:
                                 results["quote_posted"] += 1
                                 self.last_quote_time = datetime.now()
@@ -432,17 +430,17 @@ class AutoQuoteRetweeter:
                                     self.high_priority_quotes_in_hour.append(self.last_quote_time)
 
                                 logger.info(f"✅ Successfully posted quote tweet: {quote_id}")
+                                author_key = self._author_key(tweet)
                                 self.db_manager.record_quote(
                                     str(tweet.id),
                                     str(quote_id),
                                     score,
                                     self.last_quote_time,
-                                    author_username,
                                     comment,
-                                    author_id=getattr(tweet, "author_id", None),
+                                    author_id=author_key,
                                 )
-                                if author_username:
-                                    recent_authors.add(author_username.lower())
+                                if author_key:
+                                    recent_authors.add(author_key)
 
                         # 処理済みとしてマーク（OrderedDictに処理時刻と共に記録・スレッドセーフ）
                         with self._processed_tweets_lock:
@@ -940,9 +938,9 @@ class AutoQuoteRetweeter:
 
     @staticmethod
     def _author_key(tweet: Any) -> Optional[str]:
-        """同じ相手かを比べるためのアカウント名（小文字）。分からなければ None"""
-        author_username = getattr(tweet, "author_username", None)
-        return author_username.lower() if author_username else None
+        """同じ相手かを比べるためのユーザーID（文字列）。分からなければ None"""
+        author_id = getattr(tweet, "author_id", None)
+        return str(author_id) if author_id is not None else None
 
     @staticmethod
     def _posted_at(tweet: Any) -> Optional[datetime]:
@@ -969,49 +967,42 @@ class AutoQuoteRetweeter:
 是非ご賞味くださいませ。#akiba"""
                 ),
                 author_id="mock_user_1",
-                author_username="mock_user_1",
                 created_at=now - timedelta(minutes=10),
             ),
             SimpleNamespace(
                 id="mock_tweet_2",
                 text="今日は良い天気ですね〜お散歩日和です",
                 author_id="mock_user_2",
-                author_username="mock_user_2",
                 created_at=now - timedelta(minutes=20),
             ),
             SimpleNamespace(
                 id="mock_tweet_3",
                 text="美味しいステーキを食べました🥩とても柔らかくて最高でした！",
                 author_id="mock_user_3",
-                author_username="mock_user_3",
                 created_at=now - timedelta(minutes=30),
             ),
             SimpleNamespace(
                 id="mock_tweet_4",
                 text="プログラミングの勉強中です。Pythonは楽しいですね",
                 author_id="mock_user_4",
-                author_username="mock_user_4",
                 created_at=now - timedelta(minutes=40),
             ),
             SimpleNamespace(
                 id="mock_tweet_5",
                 text="焼肉パーティーしました🍖みんなでワイワイ楽しかった〜",
                 author_id="mock_user_5",
-                author_username="mock_user_5",
                 created_at=now - timedelta(minutes=50),
             ),
             SimpleNamespace(
                 id="mock_tweet_6",
                 text="寿司ランチに行ってきました！美味しかった〜",
                 author_id="mock_user_6",
-                author_username="mock_user_6",
                 created_at=now - timedelta(minutes=60),
             ),
             SimpleNamespace(
                 id="mock_tweet_7",
                 text="カレーライス作りました！スパイシーで美味しい",
                 author_id="mock_user_7",
-                author_username="mock_user_7",
                 created_at=now - timedelta(minutes=70),
             ),
         ]
